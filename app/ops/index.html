@@ -82,6 +82,9 @@
           <div class="action-btns">
             <button class="btn btn-primary" onclick="saveStatus(true)">Save status</button>
             <button class="btn btn-ghost" onclick="saveNote()">Add note only</button>
+            <button class="btn btn-danger" id="d-confirm-reject" onclick="confirmRejection()" hidden>
+              Confirm rejection (tells customer)
+            </button>
           </div>
           <div id="d-action-msg" class="ok-msg" hidden></div>
         </div>
@@ -89,6 +92,12 @@
         <div class="card">
           <h2 class="label">Estimate</h2>
           <table class="lines-table" id="d-lines"></table>
+        </div>
+
+        <div class="card">
+          <h2 class="label">Notification outbox (B4)</h2>
+          <p class="muted">Messages this claim generated. Rejections are never messaged before a human confirms them.</p>
+          <div id="d-outbox"></div>
         </div>
 
         <div class="card">

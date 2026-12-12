@@ -147,6 +147,11 @@ textarea { resize: vertical; }
 .send-docs .doc-tick { background: var(--surface); }
 .send-docs .hint { color: var(--muted); font-size: 13.5px; margin: 0 0 8px; }
 
+/* PC7 continue / withdraw panel inside the banner */
+.decision { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 14px; }
+.decision .hint { color: var(--muted); font-size: 13.5px; margin: 0 0 8px; }
+.decision .action-btns { display: flex; gap: 10px; flex-wrap: wrap; }
+
 /* timeline */
 .timeline { list-style: none; margin: 2px 0 0; padding: 0; }
 .timeline li { position: relative; padding: 0 0 16px 24px; }

@@ -160,12 +160,26 @@ function renderClaim({ claim, policy, garage, status_plain, next_step, payout_es
         <div id="send-error" class="error" hidden></div>
       </div>`;
   }
+  let decisionPanel = "";
+  if (claim.status === "CUSTOMER_CONFIRMATION_PENDING") {
+    decisionPanel = `
+      <div class="decision">
+        <p class="hint">This is your call. If you go ahead we process the claim normally;
+          if you withdraw, nothing is paid and your no-claim bonus is protected.</p>
+        <div class="action-btns">
+          <button class="btn btn-primary" onclick="decideClaim('continue')">Go ahead with the claim</button>
+          <button class="btn btn-ghost" onclick="decideClaim('withdraw')">Don't file it — withdraw</button>
+        </div>
+        <div id="decision-error" class="error" hidden></div>
+      </div>`;
+  }
   $("next-step").innerHTML = `
     <div class="next-step ${next_step.level}">
       <h2><span class="icon">${icon}</span>${esc(next_step.title)}</h2>
       <p>${esc(next_step.body)}</p>
       ${next_step.items?.length ? `<ul>${next_step.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : ""}
       ${docPanel}
+      ${decisionPanel}
     </div>`;
   // Put the customer's ticks back exactly as they were.
   for (const el of document.querySelectorAll("#next-step input[data-send]")) {
@@ -251,6 +265,26 @@ async function sendDocuments() {
   } catch (e) {
     err.textContent = e.message;
     err.hidden = false;
+  }
+}
+
+/* PC7: the customer's choice on an NCB advisory */
+async function decideClaim(decision) {
+  if (decision === "withdraw"
+      && !confirm("Withdraw this claim?\nNothing will be paid, and your no-claim bonus stays protected.")) {
+    return;
+  }
+  const err = $("decision-error");
+  if (err) err.hidden = true;
+  try {
+    const data = await api(`/api/my/claims/${encodeURIComponent(state.claimId)}/decision`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ policy_no: state.policyNo, reg_no: state.reg, decision }),
+    });
+    renderClaim(data);          // server returns the fresh claim, banner and timeline
+  } catch (e) {
+    if (err) { err.textContent = e.message; err.hidden = false; }
   }
 }
 

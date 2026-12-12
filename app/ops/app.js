@@ -99,8 +99,8 @@ async function openClaim(claimId) {
   show("detail");
 }
 
-function renderDetail({ claim, policy, garage, engine, events, now }) {
-  const closed = claim.status in { SETTLED: 1, REJECTED: 1, AUTO_CLOSED: 1 };
+function renderDetail({ claim, policy, garage, engine, events, outbox, can_confirm_rejection, now }) {
+  const closed = claim.status in { SETTLED: 1, REJECTED: 1, AUTO_CLOSED: 1, WITHDRAWN: 1 };
   const wait = waitText(claim.status_updated_at, now, closed);
   $("d-header").innerHTML = `
     <div class="d-header">
@@ -122,6 +122,7 @@ function renderDetail({ claim, policy, garage, engine, events, now }) {
   $("d-amount").value = claim.approved_amount_inr ?? "";
   $("d-note").value = "";
   $("d-action-msg").hidden = true;
+  $("d-confirm-reject").hidden = !can_confirm_rejection;
 
   const p = policy;
   $("d-policy").innerHTML = kv([
@@ -172,14 +173,49 @@ function renderDetail({ claim, policy, garage, engine, events, now }) {
 
   const flags = (engine.flags || []).map((f) =>
     `<div class="flag"><code>${esc(f.code)}</code><span>${esc(f.reason)}</span></div>`).join("");
+  const b = engine.breakdown || {};
+  const bLines = (b.lines || []).map((l) => `
+    <tr><td>${esc(l.item || "—")}</td><td>${esc(l.part_type)}</td>
+      <td class="num">${inr(l.amount_inr)}</td>
+      <td class="num">${l.depreciation_percent}%</td>
+      <td class="num">${inr(l.depreciated_inr)}</td></tr>`).join("");
   $("d-engine").innerHTML = `
-    ${flags || '<div class="muted">No flags on this claim.</div>'}
-    <div class="explain">${esc(engine.explanation)}</div>
+    <div class="flag rule"><code>${esc(engine.rule)}</code>
+      <span>${esc(engine.reason)}</span></div>
+    <div class="explain" style="margin-top:8px">Predicted status from this rule:
+      <strong>${esc(labelFor(engine.predicted_status))}</strong>
+      ${engine.predicted_status === claim.status ? "(matches the current status)" : "(ops has overridden the engine)"}</div>
+    ${flags ? `<div style="margin-top:10px">${flags}</div>` : '<div class="muted" style="margin-top:8px">No flags on this claim.</div>'}
+    <table class="lines-table" style="margin-top:12px">
+      <thead><tr><th>Payout breakdown</th><th>Part</th><th class="num">Estimate</th>
+        <th class="num">Dep.</th><th class="num">After dep.</th></tr></thead>
+      <tbody>${bLines || '<tr><td colspan="5" class="muted">No estimate lines.</td></tr>'}
+        <tr class="total"><td colspan="4">Gross estimate</td><td class="num">${inr(b.gross_inr)}</td></tr>
+        <tr><td colspan="4">Less depreciation ${b.zero_dep_applied ? "(zero-dep applied)" : ""}</td>
+          <td class="num">− ${inr(b.depreciation_inr)}</td></tr>
+        <tr><td colspan="4">Less compulsory deductible</td>
+          <td class="num">− ${inr(b.deductible_inr)}</td></tr>
+        <tr><td colspan="4">Capped to IDV (${inr(b.idv_inr)})</td>
+          <td class="num">${inr(b.estimated_payable_inr)}</td></tr>
+      </tbody>
+    </table>
     <div class="kv" style="margin-top:10px">
       <div class="row"><span>Car age at incident</span><span>${engine.car_age_months ?? "—"} months</span></div>
       <div class="row"><span>Zero-dep claims used this year</span><span>${engine.approved_claims_this_year} of 2</span></div>
       <div class="row"><span>NCB at stake</span><span>${inr(engine.ncb_stake_inr)}</span></div>
     </div>`;
+
+  const box = (outbox || []).map((o) => `
+    <div class="outbox-row">
+      <div><code>${esc(o.template)}</code>
+        <span class="muted">→ ${esc(o.recipient)}</span>
+        <span class="tag-${o.recipient === "ops_lead" ? "internal" : "customer"}">${esc(o.status)}</span>
+      </div>
+      <div class="t-title">${esc(o.subject)}</div>
+      <div class="t-detail">${esc(o.body)}</div>
+      <div class="t-time">${fmtTs(o.ts)}</div>
+    </div>`).join("");
+  $("d-outbox").innerHTML = box || '<div class="muted">No notifications for this claim yet.</div>';
 
   $("d-history").innerHTML = events.map((e) => `
     <li class="${e.visibility === "internal" ? "internal" : ""}">
@@ -201,6 +237,7 @@ const customerWord = (s) => ({
   CUSTOMER_CONFIRMATION_PENDING: "Your confirmation needed",
   FAST_TRACK_APPROVED: "Approved", APPROVED: "Approved", SETTLED: "Settled",
   REJECT_RECOMMENDED: "Under review", REJECTED: "Rejected", AUTO_CLOSED: "Closed automatically",
+  WITHDRAWN: "Withdrawn",
 }[s] || s);
 
 function kv(pairs) {
@@ -253,6 +290,19 @@ function flash(msg) {
   const el = $("d-action-msg");
   el.textContent = msg;
   el.hidden = false;
+}
+
+async function confirmRejection() {
+  if (!confirm("Confirm this rejection?\nThe customer will be told and the decision is audited.")) return;
+  const note = $("d-note").value.trim() || "Rejection confirmed by ops after manual review.";
+  try {
+    await api(`/api/claims/${encodeURIComponent(state.claimId)}/status`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "REJECTED", note }),
+    });
+    await openClaim(state.claimId);
+    flash("Rejection confirmed — the customer is now told. Audited.");
+  } catch (e) { alert(e.message); }
 }
 
 async function resetSeed() {

@@ -11,6 +11,7 @@ import json
 import re
 import urllib.parse
 from datetime import date
+from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -33,6 +34,18 @@ def _payout_estimate(claim, engine):
         return int(approved)          # Rs 0 is a real answer - show it
     est = engine["estimated_payable_inr"]
     return int(est) if est else None
+
+
+def _enqueue_notification(dbx, claim_id, ts, template, engine):
+    """Record a B4 notification in the outbox and the audit trail (once)."""
+    recipient = "ops_lead" if template == "SLA_BREACH" else "customer"
+    subject = _notification_title(template)
+    body = _notification_text(template, engine)
+    if db.enqueue_outbox(dbx, claim_id, ts, template, recipient, subject, body):
+        visibility = "internal" if recipient == "ops_lead" else "customer"
+        db.insert_event(dbx, claim_id, ts, "system", "NOTIFICATION", visibility, subject, body)
+        return True
+    return False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -98,6 +111,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.route_run_sla(body)
             elif re.fullmatch(r"/api/my/claims/[^/]+/documents", path):
                 self.route_send_documents(path.split("/")[4], body)
+            elif re.fullmatch(r"/api/my/claims/[^/]+/decision", path):
+                self.route_claim_decision(path.split("/")[4], body)
             elif re.fullmatch(r"/api/claims/[^/]+/status", path):
                 self.route_status_change(path.split("/")[3], body)
             elif re.fullmatch(r"/api/claims/[^/]+/notes", path):
@@ -192,6 +207,26 @@ class Handler(BaseHTTPRequestHandler):
             dbx.close()
         self._send(200, {"policy": policy, "claims": claims})
 
+    def _customer_payload(self, dbx, claim_id, policy):
+        """The shape every customer endpoint returns for one claim."""
+        claim = db.get_claim(dbx, claim_id)
+        garage = db.get_garage(dbx, claim.get("garage_id"))
+        engine, _, _ = db.run_engine_for_claim(dbx, claim)
+        events = db.get_events(dbx, claim_id, visibility="customer")
+        claim["status_plain"] = rules.STATUS_INFO.get(claim["status"], {}).get(
+            "customer_plain", claim["status"])
+        return {
+            "claim": claim,
+            "policy": policy,
+            "garage": garage,
+            "status_plain": claim["status_plain"],
+            "next_step": rules.customer_next_step(policy, claim, garage, engine),
+            "payout_estimate_inr": _payout_estimate(claim, engine),
+            "missing_document_labels": _labels(claim["missing_documents"] or []),
+            "decision_pending": claim["status"] == "CUSTOMER_CONFIRMATION_PENDING",
+            "events": events,
+        }
+
     def route_my_claim_detail(self, claim_id, params):
         policy, err = self._lookup_policy(params)
         if err:
@@ -203,23 +238,10 @@ class Handler(BaseHTTPRequestHandler):
             if not claim or claim["policy_no"] != policy["policy_no"]:
                 self._send(404, {"error": "We couldn't find that claim on this policy."})
                 return
-            garage = db.get_garage(dbx, claim.get("garage_id"))
-            engine, _, _ = db.run_engine_for_claim(dbx, claim)
-            events = db.get_events(dbx, claim_id, visibility="customer")
+            payload = self._customer_payload(dbx, claim_id, policy)
         finally:
             dbx.close()
-        claim["status_plain"] = rules.STATUS_INFO.get(claim["status"], {}).get("customer_plain",
-                                                                               claim["status"])
-        self._send(200, {
-            "claim": claim,
-            "policy": policy,
-            "garage": garage,
-            "status_plain": claim["status_plain"],
-            "next_step": rules.customer_next_step(policy, claim, garage, engine),
-            "payout_estimate_inr": _payout_estimate(claim, engine),
-            "missing_document_labels": _labels(claim["missing_documents"] or []),
-            "events": events,
-        })
+        self._send(200, payload)
 
     # --- customer: send missing documents from the tracking page -----------------
     def route_send_documents(self, claim_id, body):
@@ -250,19 +272,29 @@ class Handler(BaseHTTPRequestHandler):
             engine, _, _ = db.run_engine_for_claim(dbx, claim)
             now = db.now_ist()
             old_status = claim["status"]
-            dbx.execute(
-                "UPDATE claims SET documents_submitted = ?, status = ?, status_updated_at = ?, "
-                "flags = ?, missing_documents = ?, estimated_payable_inr = ?, engine_explanation = ? "
-                "WHERE claim_id = ?",
-                (json.dumps(claim["documents_submitted"]), engine["status"], now,
-                 json.dumps(engine["flags"]), json.dumps(engine["missing_documents"]),
-                 engine["estimated_payable_inr"], engine["explanation"], claim_id))
+            status_changed = engine["status"] != old_status
+            # status_updated_at changes ONLY on a real status change.
+            if status_changed:
+                dbx.execute(
+                    "UPDATE claims SET documents_submitted = ?, status = ?, status_updated_at = ?, "
+                    "flags = ?, missing_documents = ?, estimated_payable_inr = ?, engine_explanation = ? "
+                    "WHERE claim_id = ?",
+                    (json.dumps(claim["documents_submitted"]), engine["status"], now,
+                     json.dumps(engine["flags"]), json.dumps(engine["missing_documents"]),
+                     engine["estimated_payable_inr"], engine["explanation"], claim_id))
+            else:
+                dbx.execute(
+                    "UPDATE claims SET documents_submitted = ?, flags = ?, missing_documents = ?, "
+                    "estimated_payable_inr = ?, engine_explanation = ? WHERE claim_id = ?",
+                    (json.dumps(claim["documents_submitted"]), json.dumps(engine["flags"]),
+                     json.dumps(engine["missing_documents"]), engine["estimated_payable_inr"],
+                     engine["explanation"], claim_id))
             labels = ", ".join(rules.DOC_LABELS.get(d, d) for d in added)
             db.insert_event(dbx, claim_id, now, "customer", "DOCUMENTS_RECEIVED", "customer",
                             "Documents received", f"You sent: {labels}.")
             db.insert_event(dbx, claim_id, now, "system", "ENGINE_DECISION", "internal",
                             "Engine re-decision", engine["explanation"])
-            if engine["status"] != "DOCS_PENDING":
+            if status_changed:
                 plain = rules.STATUS_INFO[engine["status"]]["customer_plain"]
                 db.insert_event(dbx, claim_id, now, "system", "STATUS_CHANGED", "customer",
                                 f"Update: {plain}",
@@ -271,29 +303,80 @@ class Handler(BaseHTTPRequestHandler):
                 for template in engine["notifications"]:
                     if template == "ACK":
                         continue          # ACK is only for brand-new claims
-                    db.insert_event(dbx, claim_id, now, "system", "NOTIFICATION", "customer",
-                                    _notification_title(template),
-                                    _notification_text(template, engine))
+                    _enqueue_notification(dbx, claim_id, now, template, engine)
             dbx.commit()
-            claim = db.get_claim(dbx, claim_id)
-            garage = db.get_garage(dbx, claim.get("garage_id"))
-            events = db.get_events(dbx, claim_id, visibility="customer")
             policy = dict(policy)
             policy["zero_dep_addon"] = bool(policy["zero_dep_addon"])
-            claim["status_plain"] = rules.STATUS_INFO.get(claim["status"], {}).get(
-                "customer_plain", claim["status"])
-            self._send(200, {
-                "claim": claim,
-                "policy": policy,
-                "garage": garage,
-                "status_plain": claim["status_plain"],
-                "next_step": rules.customer_next_step(policy, claim, garage, engine),
-                "payout_estimate_inr": _payout_estimate(claim, engine),
-                "missing_document_labels": _labels(claim["missing_documents"] or []),
-                "events": events,
-            })
+            payload = self._customer_payload(dbx, claim_id, policy)
         finally:
             dbx.close()
+        self._send(200, payload)
+
+    # --- customer: R6 continue / withdraw decision ------------------------------
+    def route_claim_decision(self, claim_id, body):
+        """PC7: on an NCB advisory the customer chooses to go ahead (normal
+        triage continues, R6 skipped) or to withdraw the claim entirely."""
+        decision = str(body.get("decision") or "").strip().lower()
+        if decision not in ("continue", "withdraw"):
+            self._send(400, {"error": "decision must be 'continue' or 'withdraw'"})
+            return
+        dbx = db.conn()
+        try:
+            policy = db.get_policy(dbx, (body.get("policy_no") or "").strip().upper())
+            reg_ok = policy and rules.normalize_reg(body.get("reg_no") or "") \
+                == rules.normalize_reg(policy["reg_no"])
+            if not policy or not reg_ok:
+                self._send(404, {"error": "Policy number and registration do not match."})
+                return
+            claim = db.get_claim(dbx, claim_id)
+            if not claim or claim["policy_no"] != policy["policy_no"]:
+                self._send(404, {"error": "We couldn't find that claim on this policy."})
+                return
+            if claim["status"] != "CUSTOMER_CONFIRMATION_PENDING":
+                self._send(400, {"error": "This claim is not waiting on a decision right now."})
+                return
+            now = db.now_ist()
+            old_status = claim["status"]
+            if decision == "withdraw":
+                dbx.execute(
+                    "UPDATE claims SET status = 'WITHDRAWN', status_updated_at = ?, "
+                    "ncb_decision = 'withdraw' WHERE claim_id = ?", (now, claim_id))
+                db.insert_event(dbx, claim_id, now, "customer", "DECISION", "customer",
+                                "You withdrew this claim",
+                                "You decided not to go ahead, so nothing is paid and your "
+                                "no-claim bonus is protected.")
+                db.enqueue_outbox(dbx, claim_id, now, "WITHDRAWN", "customer",
+                                  "Withdrawal confirmed",
+                                  "You withdrew this claim. Your no-claim bonus is protected.")
+            else:
+                claim["ncb_decision"] = "continue"
+                engine, _, _ = db.run_engine_for_claim(dbx, claim)
+                dbx.execute(
+                    "UPDATE claims SET status = ?, status_updated_at = ?, ncb_decision = 'continue', "
+                    "flags = ?, missing_documents = ?, estimated_payable_inr = ?, "
+                    "engine_explanation = ? WHERE claim_id = ?",
+                    (engine["status"], now, json.dumps(engine["flags"]),
+                     json.dumps(engine["missing_documents"]), engine["estimated_payable_inr"],
+                     engine["explanation"], claim_id))
+                db.insert_event(dbx, claim_id, now, "customer", "DECISION", "customer",
+                                "You chose to go ahead",
+                                "You decided this claim is worth filing, so we carried on.")
+                plain = rules.STATUS_INFO[engine["status"]]["customer_plain"]
+                db.insert_event(dbx, claim_id, now, "system", "STATUS_CHANGED", "customer",
+                                f"Update: {plain}",
+                                _status_customer_detail(engine["status"],
+                                                        engine["estimated_payable_inr"]),
+                                old_status=old_status, new_status=engine["status"])
+                for template in engine["notifications"]:
+                    if template != "ACK":
+                        _enqueue_notification(dbx, claim_id, now, template, engine)
+            dbx.commit()
+            policy = dict(policy)
+            policy["zero_dep_addon"] = bool(policy["zero_dep_addon"])
+            payload = self._customer_payload(dbx, claim_id, policy)
+        finally:
+            dbx.close()
+        self._send(200, payload)
 
     # --- contract endpoint (also used by the customer app) ----------------------
     def route_file_claim(self, body):
@@ -377,21 +460,19 @@ class Handler(BaseHTTPRequestHandler):
             claim["status"] = engine["status"]      # customer_next_step() reads this
             now = db.now_ist()
             dbx.execute(
-                "INSERT INTO claims VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                db.CLAIM_INSERT,
                 (claim["claim_id"], claim["policy_no"], claim["claim_type"], claim["incident_date"],
                  claim["reported_at"], claim.get("garage_id"), claim["description"],
                  json.dumps(claim["declarations"]), json.dumps(claim["documents_submitted"]),
                  json.dumps(claim["estimate"]), engine["status"], now, 0, None, None,
                  json.dumps(engine["flags"]), json.dumps(engine["missing_documents"]),
-                 engine["estimated_payable_inr"], engine["explanation"], now))
+                 engine["estimated_payable_inr"], engine["explanation"], now, None))
             db.insert_event(dbx, claim_id, now, "customer", "FILED", "customer",
                             "Claim received", "We got your claim and it's in our system.")
             db.insert_event(dbx, claim_id, now, "system", "ENGINE_DECISION", "internal",
                             "Engine decision", engine["explanation"])
             for template in engine["notifications"]:
-                text = _notification_text(template, engine)
-                db.insert_event(dbx, claim_id, now, "system", "NOTIFICATION", "customer",
-                                _notification_title(template), text)
+                _enqueue_notification(dbx, claim_id, now, template, engine)
             response = {
                 "claim_id": claim_id,
                 "status": engine["status"],
@@ -403,6 +484,8 @@ class Handler(BaseHTTPRequestHandler):
                 "status_plain": rules.STATUS_INFO[engine["status"]]["customer_plain"],
                 "missing_document_labels": _labels(engine["missing_documents"]),
                 "explanation": engine["explanation"],
+                "rule": engine["rule"],
+                "decision_pending": engine["status"] == "CUSTOMER_CONFIRMATION_PENDING",
                 "next_step": rules.customer_next_step(eng_policy, claim, eng_garage, engine),
             }
             if idem_key:
@@ -423,28 +506,38 @@ class Handler(BaseHTTPRequestHandler):
             out = []
             for item in actions:
                 claim, action = item["claim"], item["action"]
+                cid = claim["claim_id"]
+                # Idempotent per (claim, action, now): running the job twice for
+                # the same `now` must not repeat an action.
+                if not db.mark_sla_action(dbx, cid, action, now):
+                    continue
                 if action == "REMINDER_SENT":                                   # S1
                     dbx.execute("UPDATE claims SET reminders_sent = reminders_sent + 1, "
-                                "last_reminder_at = ? WHERE claim_id = ?",
-                                (now, claim["claim_id"]))
-                    db.insert_event(dbx, claim["claim_id"], now, "system", "NOTIFICATION",
-                                    "customer", "Reminder sent",
-                                    "We reminded you that documents are still pending.")
+                                "last_reminder_at = ? WHERE claim_id = ?", (now, cid))
+                    if db.enqueue_outbox(dbx, cid, now, "REMINDER", "customer", "Reminder sent",
+                                         "We reminded you that documents are still pending."):
+                        db.insert_event(dbx, cid, now, "system", "NOTIFICATION", "customer",
+                                        "Reminder sent",
+                                        "We reminded you that documents are still pending.")
                 elif action == "AUTO_CLOSED":                                   # S2
                     dbx.execute("UPDATE claims SET status = 'AUTO_CLOSED', status_updated_at = ? "
-                                "WHERE claim_id = ?", (now, claim["claim_id"]))
-                    db.insert_event(dbx, claim["claim_id"], now, "system", "STATUS_CHANGED",
+                                "WHERE claim_id = ?", (now, cid))
+                    db.insert_event(dbx, cid, now, "system", "STATUS_CHANGED",
                                     "customer", "Update: Closed automatically",
                                     old_status=claim["status"], new_status="AUTO_CLOSED")
-                    db.insert_event(dbx, claim["claim_id"], now, "system", "NOTIFICATION",
-                                    "customer", "Auto-close notice sent",
-                                    "Your claim was closed because documents never arrived.")
+                    if db.enqueue_outbox(dbx, cid, now, "AUTO_CLOSED", "customer",
+                                         "Auto-close notice sent",
+                                         "Your claim was closed because documents never arrived."):
+                        db.insert_event(dbx, cid, now, "system", "NOTIFICATION", "customer",
+                                        "Auto-close notice sent",
+                                        "Your claim was closed because documents never arrived.")
                 elif action == "SLA_BREACH":                                    # S3
-                    db.insert_event(dbx, claim["claim_id"], now, "system", "NOTIFICATION",
-                                    "internal", "SLA breach alert (ops lead)",
-                                    f"{claim['claim_id']} has been in {claim['status']} for more "
-                                    f"than 48 hours.")
-                out.append({"claim_id": claim["claim_id"], "action": action})
+                    body = (f"{cid} has been in {claim['status']} for more than 48 hours.")
+                    if db.enqueue_outbox(dbx, cid, now, "SLA_BREACH", "ops_lead",
+                                         "SLA breach alert (ops lead)", body):
+                        db.insert_event(dbx, cid, now, "system", "NOTIFICATION", "internal",
+                                        "SLA breach alert (ops lead)", body)
+                out.append({"claim_id": cid, "action": action})
             dbx.commit()
         finally:
             dbx.close()
@@ -518,6 +611,7 @@ class Handler(BaseHTTPRequestHandler):
             garage = db.get_garage(dbx, claim.get("garage_id"))
             engine, _, _ = db.run_engine_for_claim(dbx, claim)
             events = db.get_events(dbx, claim_id)
+            outbox = db.get_outbox(dbx, claim_id)
         finally:
             dbx.close()
         policy["zero_dep_addon"] = bool(policy["zero_dep_addon"])
@@ -526,16 +620,23 @@ class Handler(BaseHTTPRequestHandler):
             "policy": policy,
             "garage": garage,
             "engine": {
-                "explanation": claim.get("engine_explanation") or engine["explanation"],
+                "rule": engine["rule"],
+                "reason": engine["reason"],
+                "predicted_status": engine["status"],
+                "explanation": engine["explanation"],
                 "estimated_payable_inr": engine["estimated_payable_inr"],
                 "gross_estimate_inr": engine["gross_estimate_inr"],
                 "ncb_stake_inr": engine["ncb_stake_inr"],
                 "missing_documents": engine["missing_documents"],
                 "car_age_months": engine["car_age_months"],
                 "approved_claims_this_year": engine["approved_claims_this_year"],
+                "breakdown": engine["breakdown"],
                 "flags": [{"code": f, "reason": rules.FLAG_REASONS.get(f, "")}
                           for f in (claim.get("flags") or [])],
             },
+            "outbox": outbox,
+            "can_confirm_rejection": claim["status"] == "REJECT_RECOMMENDED",
+            "ncb_decision": claim.get("ncb_decision"),
             "events": events,
             "now": db.now_ist(),
         })
@@ -551,8 +652,8 @@ class Handler(BaseHTTPRequestHandler):
         if has_amount:
             # Rs 0 is a valid approved amount; negatives and non-numbers are not.
             try:
-                new_amount = int(round(float(body["approved_amount_inr"])))
-            except (TypeError, ValueError):
+                new_amount = rules.round_half_up(Fraction(str(body["approved_amount_inr"])))
+            except (TypeError, ValueError, ArithmeticError):
                 self._send(400, {"error": "approved_amount_inr must be a number"})
                 return
             if new_amount < 0:
@@ -572,13 +673,24 @@ class Handler(BaseHTTPRequestHandler):
             amount = claim.get("approved_amount_inr")
             if has_amount:
                 amount = new_amount
-            dbx.execute(
-                "UPDATE claims SET status = ?, status_updated_at = ?, approved_amount_inr = ? "
-                "WHERE claim_id = ?", (new_status, now, amount, claim_id))
-            plain = rules.STATUS_INFO[new_status]["customer_plain"]
-            detail = _status_customer_detail(new_status, amount)
-            db.insert_event(dbx, claim_id, now, "ops", "STATUS_CHANGED", "customer",
-                            f"Update: {plain}", detail, old_status=old_status, new_status=new_status)
+            status_changed = new_status != old_status
+            if status_changed:
+                # status_updated_at moves ONLY when the status actually changes.
+                dbx.execute(
+                    "UPDATE claims SET status = ?, status_updated_at = ?, approved_amount_inr = ? "
+                    "WHERE claim_id = ?", (new_status, now, amount, claim_id))
+            else:
+                dbx.execute("UPDATE claims SET approved_amount_inr = ? WHERE claim_id = ?",
+                            (amount, claim_id))
+            if status_changed:
+                plain = rules.STATUS_INFO[new_status]["customer_plain"]
+                detail = _status_customer_detail(new_status, amount)
+                db.insert_event(dbx, claim_id, now, "ops", "STATUS_CHANGED", "customer",
+                                f"Update: {plain}", detail, old_status=old_status,
+                                new_status=new_status)
+            elif has_amount and amount != claim.get("approved_amount_inr"):
+                db.insert_event(dbx, claim_id, now, "ops", "AMOUNT_UPDATED", "internal",
+                                "Approved amount updated", f"New amount: Rs {int(amount):,}.")
             if note:
                 db.insert_event(dbx, claim_id, now, "ops", "NOTE_ADDED", "internal",
                                 "Internal note added", note)
@@ -609,8 +721,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def _as_int(value):
     try:
-        return int(round(float(value)))
-    except (TypeError, ValueError):
+        return rules.round_half_up(Fraction(str(value)))
+    except (TypeError, ValueError, ArithmeticError):
         return 0
 
 
@@ -635,17 +747,23 @@ def _notification_title(template):
         "NCB_ADVISORY": "No-claim bonus advisory sent",
         "REMINDER": "Reminder sent",
         "AUTO_CLOSED": "Auto-close notice sent",
+        "WITHDRAWN": "Withdrawal confirmed",
     }.get(template, template)
 
 
 def _notification_text(template, engine):
     if template == "DOCS_MISSING":
-        return "We messaged you: please send " + ", ".join(_labels(engine["missing_documents"])) + "."
+        return "We messaged you: please send " + ", ".join(
+            _labels(engine.get("missing_documents") or [])) + "."
     if template == "APPROVED":
-        return f"We messaged you: approved for Rs {engine['estimated_payable_inr']:,}."
+        return f"We messaged you: approved for Rs {engine.get('estimated_payable_inr', 0):,}."
     if template == "NCB_ADVISORY":
-        return (f"We messaged you: payout Rs {engine['estimated_payable_inr']:,} vs no-claim "
-                f"bonus at stake Rs {engine['ncb_stake_inr']:,}. Your call.")
+        return (f"We messaged you: payout Rs {engine.get('estimated_payable_inr', 0):,} vs no-claim "
+                f"bonus at stake Rs {engine.get('ncb_stake_inr', 0):,}. Your call.")
+    if template == "REMINDER":
+        return "We reminded you that documents are still pending."
+    if template == "AUTO_CLOSED":
+        return "Your claim was closed because documents never arrived."
     return "We sent you a confirmation message."
 
 

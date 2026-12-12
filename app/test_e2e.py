@@ -6,7 +6,7 @@ Run while the backend is up:  python app/test_e2e.py
 import json
 import urllib.request
 
-BASE = "http://localhost:8000"
+BASE = "http://127.0.0.1:8000"
 PASS, FAIL = [], []
 
 
@@ -233,6 +233,170 @@ ids = [c["claim_id"] for c in out["claims"]]
 check("13 seed claims, new claim gone", len(ids) == 13 and new_id not in ids)
 check("CL-0111 is DOCS_PENDING with 1 reminder",
       next(c for c in out["claims"] if c["claim_id"] == "CL-0111")["status"] == "DOCS_PENDING")
+
+print("== 12. Level 2: NCB advisory -> customer chooses to go ahead (R6 skipped) ==")
+call("POST", "/api/admin/reset")
+ncb = {
+    "policy_no": "MP-1011", "reg_no": "GJ-01-WX-7788", "claim_type": "glass",
+    "incident_date": "2026-10-25", "reported_at": "2026-10-25T09:30:00", "garage_id": "G-10",
+    "description": "Small crack in the windshield from a stone.",
+    "declarations": {"driver_had_valid_licence": True, "alcohol_involved": False,
+                     "commercial_use": False, "cause": "collision"},
+    "documents_submitted": ["RC", "PHOTOS", "REPAIR_ESTIMATE"],
+    "estimate": [{"item": "Windshield", "part_type": "glass", "amount_inr": 3500},
+                 {"item": "Labour", "part_type": "labour", "amount_inr": 800}],
+}
+code, out = call("POST", "/api/claims", ncb)
+ncb_id = out.get("claim_id")
+check("NCB claim lands in CUSTOMER_CONFIRMATION_PENDING (R6)",
+      code == 200 and out.get("status") == "CUSTOMER_CONFIRMATION_PENDING")
+check("R6 flags NCB_ADVISORY and queues ACK + NCB_ADVISORY",
+      out.get("flags") == ["NCB_ADVISORY"] and out.get("notifications") == ["ACK", "NCB_ADVISORY"])
+check("payout shown even while asking the customer (Rs 3,300)", out.get("estimated_payable_inr") == 3300)
+code, out = call("GET", f"/api/my/claims/{ncb_id}?policy_no=MP-1011&reg_no=GJ-01-WX-7788")
+check("customer detail says a decision is pending", out.get("decision_pending") is True)
+code, out = call("POST", f"/api/my/claims/{ncb_id}/decision",
+                 {"policy_no": "MP-1011", "reg_no": "GJ-01-WX-7788", "decision": "continue"})
+check("continue accepted", code == 200)
+check("continue moves the claim through normal triage (R7 -> FAST_TRACK_APPROVED)",
+      out.get("claim", {}).get("status") == "FAST_TRACK_APPROVED", out.get("claim", {}).get("status"))
+check("decision is recorded on the claim", out.get("claim", {}).get("ncb_decision") == "continue")
+titles = [e["title"] for e in out.get("events", [])]
+check("timeline records the customer's choice", "You chose to go ahead" in titles)
+code, out = call("GET", f"/api/claims/{ncb_id}")
+check("ops engine rule is no longer R6 after continue", out["engine"]["rule"] == "R7",
+      out["engine"]["rule"])
+check("customer cannot decide twice", call("POST", f"/api/my/claims/{ncb_id}/decision",
+      {"policy_no": "MP-1011", "reg_no": "GJ-01-WX-7788", "decision": "withdraw"})[0] == 400)
+
+print("== 13. Level 2: NCB advisory -> customer withdraws the claim ==")
+call("POST", "/api/admin/reset")
+withdraw = dict(ncb, incident_date="2026-11-05", reported_at="2026-11-05T09:30:00")
+code, out = call("POST", "/api/claims", withdraw)
+wid = out.get("claim_id")
+check("second NCB claim is CUSTOMER_CONFIRMATION_PENDING",
+      code == 200 and out.get("status") == "CUSTOMER_CONFIRMATION_PENDING")
+code, out = call("POST", f"/api/my/claims/{wid}/decision",
+                 {"policy_no": "MP-1011", "reg_no": "GJ-01-WX-7788", "decision": "withdraw"})
+check("withdraw accepted", code == 200)
+check("claim is WITHDRAWN", out.get("claim", {}).get("status") == "WITHDRAWN")
+check("customer banner confirms the withdrawal",
+      "withdrew" in out.get("next_step", {}).get("title", "").lower())
+code, out = call("GET", f"/api/claims/{wid}")
+check("withdrawn claim is closed in ops", out["claim"]["status"] == "WITHDRAWN")
+check("withdraw outbox message exists",
+      "WITHDRAWN" in [o["template"] for o in out["outbox"]])
+
+print("== 14. Level 2: rejection is never shown before ops confirms it ==")
+call("POST", "/api/admin/reset")
+excl = {
+    "policy_no": "MP-1002", "reg_no": "MH-12-CD-5678", "claim_type": "accident",
+    "incident_date": "2026-12-01", "reported_at": "2026-12-01T09:00:00", "garage_id": "G-03",
+    "description": "Engine failed on its own; no collision.",
+    "declarations": {"driver_had_valid_licence": True, "alcohol_involved": False,
+                     "commercial_use": False, "cause": "mechanical_breakdown"},
+    "documents_submitted": ["RC", "DRIVING_LICENCE", "REPAIR_ESTIMATE", "PHOTOS"],
+    "estimate": [{"item": "Engine", "part_type": "metal", "amount_inr": 40000}],
+}
+code, out = call("POST", "/api/claims", excl)
+rid = out.get("claim_id")
+check("exclusion -> REJECT_RECOMMENDED with EXCLUSION",
+      code == 200 and out.get("status") == "REJECT_RECOMMENDED"
+      and out.get("flags") == ["EXCLUSION"])
+check("B4: rejection generates NO customer message", out.get("notifications") == ["ACK"])
+code, out = call("GET", f"/api/my/claims/{rid}?policy_no=MP-1002&reg_no=MH-12-CD-5678")
+check("customer is NOT told it is rejected (says Under review)",
+      out["claim"]["status_plain"] != "Rejected" and "rejected" not in
+      (out["next_step"]["title"] + out["next_step"]["body"]).lower())
+code, out = call("GET", f"/api/claims/{rid}")
+check("ops detail shows the rule fired and the reason",
+      out["engine"]["rule"] == "R2" and "exclusion" in out["engine"]["reason"].lower())
+check("ops detail has payout breakdown with deductible",
+      out["engine"]["breakdown"]["deductible_inr"] == 1000
+      and "lines" in out["engine"]["breakdown"])
+check("ops is offered the confirm-rejection action", out["can_confirm_rejection"] is True)
+templates = [o["template"] for o in out["outbox"]]
+check("outbox holds only the ACK for an unconfirmed rejection", templates == ["ACK"], templates)
+code, out = call("POST", f"/api/claims/{rid}/status",
+                 {"status": "REJECTED", "note": "Confirmed exclusion after review."})
+check("ops confirms the rejection", code == 200 and out.get("status") == "REJECTED")
+code, out = call("GET", f"/api/my/claims/{rid}?policy_no=MP-1002&reg_no=MH-12-CD-5678")
+check("once confirmed, the customer sees Rejected", out["claim"]["status"] == "REJECTED"
+      and "rejected" in out["next_step"]["title"].lower())
+
+print("== 15. Level 2: status_updated_at changes only on a real status change ==")
+call("POST", "/api/admin/reset")
+import time as _time
+two_docs = {
+    "policy_no": "MP-1006", "reg_no": "KA-03-LM-4321", "claim_type": "glass",
+    "incident_date": "2026-12-05", "reported_at": "2026-12-05T09:00:00", "garage_id": "G-01",
+    "description": "Stone cracked the windshield.",
+    "declarations": {"driver_had_valid_licence": True, "alcohol_involved": False,
+                     "commercial_use": False, "cause": "glass_damage"},
+    "documents_submitted": ["RC"],
+    "estimate": [{"item": "Windshield", "part_type": "glass", "amount_inr": 5000}],
+}
+code, out = call("POST", "/api/claims", two_docs)
+sd_id = out.get("claim_id")
+check("claim needs two documents", out.get("status") == "DOCS_PENDING"
+      and len(out.get("missing_documents") or []) == 2)
+code, out = call("GET", f"/api/my/claims/{sd_id}?policy_no=MP-1006&reg_no=KA-03-LM-4321")
+t0 = out["claim"]["status_updated_at"]
+_time.sleep(1.1)
+code, out = call("POST", f"/api/my/claims/{sd_id}/documents",
+                 {"policy_no": "MP-1006", "reg_no": "KA-03-LM-4321", "documents": ["PHOTOS"]})
+check("still DOCS_PENDING after one of two documents",
+      out["claim"]["status"] == "DOCS_PENDING")
+check("status_updated_at did NOT move (status unchanged)",
+      out["claim"]["status_updated_at"] == t0)
+code, out = call("POST", f"/api/my/claims/{sd_id}/documents",
+                 {"policy_no": "MP-1006", "reg_no": "KA-03-LM-4321",
+                  "documents": ["REPAIR_ESTIMATE"]})
+check("status changes once the documents are complete",
+      out["claim"]["status"] == "FAST_TRACK_APPROVED")
+check("status_updated_at DID move on the real status change",
+      out["claim"]["status_updated_at"] != t0)
+
+print("== 16. Level 2: SLA job is idempotent for the same 'now' ==")
+call("POST", "/api/admin/reset")
+code, first = call("POST", "/api/admin/run-sla", {"now": "2026-12-12T18:00:00"})
+acts = {(a["claim_id"], a["action"]) for a in first.get("actions", [])}
+check("S1 reminder for CL-0111", ("CL-0111", "REMINDER_SENT") in acts, str(acts))
+check("S2 auto-close for CL-0113", ("CL-0113", "AUTO_CLOSED") in acts, str(acts))
+check("S3 breach for CL-0115", ("CL-0115", "SLA_BREACH") in acts, str(acts))
+code, second = call("POST", "/api/admin/run-sla", {"now": "2026-12-12T18:00:00"})
+check("re-running the same 'now' produces no duplicate actions",
+      second.get("actions") == [], str(second.get("actions")))
+code, out = call("GET", "/api/claims/CL-0111")
+check("reminder counted once (seed 1 + 1 run = 2)", out["claim"]["reminders_sent"] == 2)
+check("exactly one REMINDER in the outbox",
+      [o["template"] for o in out["outbox"]].count("REMINDER") == 1)
+code, out = call("GET", "/api/claims/CL-0115")
+check("exactly one SLA_BREACH in the outbox",
+      [o["template"] for o in out["outbox"]].count("SLA_BREACH") == 1)
+code, later = call("POST", "/api/admin/run-sla", {"now": "2026-12-15T18:00:00"})
+check("a later 'now' can still act", len(later.get("actions", [])) > 0)
+
+print("== 17. Level 2: filing writes the B4 outbox ==")
+call("POST", "/api/admin/reset")
+code, out = call("POST", "/api/claims", {
+    "policy_no": "MP-1012", "reg_no": "KL-07-YZ-9900", "claim_type": "accident",
+    "incident_date": "2026-12-02", "reported_at": "2026-12-02T10:00:00", "garage_id": "G-11",
+    "description": "Bike hit the front door.",
+    "declarations": {"driver_had_valid_licence": True, "alcohol_involved": False,
+                     "commercial_use": False, "cause": "collision"},
+    "documents_submitted": ["RC", "DRIVING_LICENCE", "PHOTOS"],   # REPAIR_ESTIMATE missing
+    "estimate": [{"item": "Door", "part_type": "metal", "amount_inr": 9000}],
+})
+box_id = out.get("claim_id")
+code, out = call("GET", f"/api/claims/{box_id}")
+templates = [o["template"] for o in out["outbox"]]
+check("outbox has ACK + DOCS_MISSING for a docs-pending claim",
+      templates == ["ACK", "DOCS_MISSING"], templates)
+check("outbox entries are addressed to the customer",
+      all(o["recipient"] == "customer" for o in out["outbox"]))
+
+call("POST", "/api/admin/reset")
 
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
 if FAIL:

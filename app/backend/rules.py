@@ -9,6 +9,8 @@ Pure functions over plain dicts, so they are easy to test without a database.
 Rule numbers are cited in comments so every decision can be explained.
 """
 from datetime import date, datetime
+from decimal import Decimal, ROUND_HALF_UP
+from fractions import Fraction
 
 # --- Constants from the rules -------------------------------------------------
 DEDUCTIBLE_INR = 1000          # M-3
@@ -21,7 +23,7 @@ DUPLICATE_DAYS = 3             # B2 DUPLICATE_SUSPECTED
 ZERO_DEP_CLAIM_LIMIT = 2       # M-5
 
 APPROVED_STATUSES = ("FAST_TRACK_APPROVED", "APPROVED", "SETTLED")   # M-5 "approved"
-CLOSED_STATUSES = ("SETTLED", "REJECTED", "AUTO_CLOSED")             # for queue sorting
+CLOSED_STATUSES = ("SETTLED", "REJECTED", "AUTO_CLOSED", "WITHDRAWN")  # for queue sorting
 
 DOC_REQUIREMENTS = {           # B1
     "accident": ["RC", "DRIVING_LICENCE", "REPAIR_ESTIMATE", "PHOTOS"],
@@ -39,10 +41,12 @@ DOC_LABELS = {
     "BOTH_KEYS": "Both car keys",
 }
 
-# M-4 depreciation by part type (metal is age-based, see metal_depreciation_rate)
-DEPRECIATION = {
-    "plastic": 0.50, "rubber": 0.50, "fibreglass": 0.30,
-    "glass": 0.0, "paint": 0.25, "labour": 0.0,
+# M-4 depreciation by part type, in whole percent (metal is age-based, see
+# metal_depreciation_percent). Percentages keep the arithmetic exact so the
+# payout can be rounded half-up to the rupee (02-rules notes).
+DEPRECIATION_PERCENT = {
+    "plastic": 50, "rubber": 50, "fibreglass": 30,
+    "glass": 0, "paint": 25, "labour": 0,
 }
 
 CLAIM_TYPES = {
@@ -82,6 +86,7 @@ STATUS_INFO = {
     "REJECT_RECOMMENDED": {"label": "Rejection recommended", "customer_plain": "Under review"},
     "REJECTED": {"label": "Rejected", "customer_plain": "Rejected"},
     "AUTO_CLOSED": {"label": "Auto-closed", "customer_plain": "Closed automatically"},
+    "WITHDRAWN": {"label": "Withdrawn by customer", "customer_plain": "Withdrawn"},
 }
 OPS_STATUSES = list(STATUS_INFO)
 
@@ -121,36 +126,50 @@ def car_age_months(first_registration_date, incident_date):
     return max(months, 0)
 
 
-def metal_depreciation_rate(months):
-    """M-4 metal depreciation table by car age in full months."""
+def metal_depreciation_percent(months):
+    """M-4 metal depreciation table by car age in full months (whole percent)."""
     if months <= 6:
-        return 0.0
+        return 0
     if months <= 12:
-        return 0.05
+        return 5
     if months <= 24:
-        return 0.10
+        return 10
     if months <= 36:
-        return 0.15
+        return 15
     if months <= 48:
-        return 0.25
+        return 25
     if months <= 60:
-        return 0.35
-    return 0.40
+        return 35
+    return 40
+
+
+def round_half_up(value):
+    """Round to the nearest rupee, halves up (02-rules notes).
+
+    Uses exact Decimal arithmetic so 0.5 always rounds away from zero, unlike
+    Python's bank-rounding round()."""
+    if isinstance(value, Fraction):
+        d = Decimal(value.numerator) / Decimal(value.denominator)
+    else:
+        d = Decimal(value)
+    return int(d.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
 def _clamp_payout(amount, idv_inr):
     """Payout estimate rule: between Rs 0 and the IDV (02-rules, Part A)."""
-    return max(0, min(int(round(amount)), int(idv_inr)))
+    return max(0, min(round_half_up(amount), int(idv_inr)))
 
 
-def evaluate_claim(policy, claim, all_claims):
+def evaluate_claim(policy, claim, all_claims, skip_ncb=False):
     """Compute everything the engine decides about one claim.
 
     policy:     dict from policies.json (with nested "vehicle")
     claim:      claim dict (same shape as practice_claims.json)
     all_claims: every claim in the database (for duplicate / zero-dep checks)
-    Returns dict with status, flags, estimated_payable_inr, missing_documents,
-    notifications, explanation and supporting numbers.
+    skip_ncb:   True when the customer already chose to go ahead on an NCB
+                advisory, so R6 must not send it back to the same question.
+    Returns dict with status, rule, reason, flags, estimated_payable_inr,
+    missing_documents, notifications, breakdown and supporting numbers.
     """
     claim_type = claim["claim_type"]
     declarations = claim.get("declarations") or {}
@@ -197,33 +216,59 @@ def evaluate_claim(policy, claim, all_claims):
     gross = sum(int(line.get("amount_inr") or 0) for line in (claim.get("estimate") or []))
 
     # Payout estimate (Part A). Zero-dep applies only for the first 2 approved
-    # claims in the policy year (M-5).
+    # claims in the policy year (M-5). Arithmetic is exact (Fraction) and the
+    # final rupee amount is rounded half-up (02-rules notes).
     zero_dep_applies = bool(policy.get("zero_dep_addon")) and len(approved_this_year) < ZERO_DEP_CLAIM_LIMIT
+    age = car_age_months(vehicle.get("first_registration_date"), claim["incident_date"])
+    breakdown = {
+        "lines": [], "gross_inr": gross, "deductible_inr": DEDUCTIBLE_INR,
+        "idv_inr": idv, "zero_dep_applied": zero_dep_applies,
+        "car_age_months": age, "depreciation_inr": 0,
+    }
     if claim_type == "theft":
         payout = _clamp_payout(idv - DEDUCTIBLE_INR, idv)   # M-2: IDV minus deductible
+        breakdown["lines"] = [{
+            "item": "Total loss / theft settlement", "part_type": "total",
+            "amount_inr": idv, "depreciation_percent": 0, "depreciated_inr": idv,
+        }]
+        breakdown["payout_before_cap_inr"] = idv - DEDUCTIBLE_INR
+        breakdown["estimated_payable_inr"] = payout
+        car_age_out = None
     else:
-        age = car_age_months(vehicle.get("first_registration_date"), claim["incident_date"])
-        after_dep = 0
+        after_dep = Fraction(0)
+        dep_total = Fraction(0)
         for line in (claim.get("estimate") or []):
             amount = int(line.get("amount_inr") or 0)
             part_type = (line.get("part_type") or "").lower()
             if zero_dep_applies:
-                rate = 0.0
+                pct = 0
             elif part_type == "metal":
-                rate = metal_depreciation_rate(age)
+                pct = metal_depreciation_percent(age)
             else:
-                rate = DEPRECIATION.get(part_type, 0.0)
-            after_dep += amount * (1 - rate)
+                pct = DEPRECIATION_PERCENT.get(part_type, 0)
+            kept = Fraction(amount * (100 - pct), 100)
+            after_dep += kept
+            dep_total += amount - kept
+            breakdown["lines"].append({
+                "item": line.get("item", ""), "part_type": part_type,
+                "amount_inr": amount, "depreciation_percent": pct,
+                "depreciated_inr": round_half_up(kept),
+            })
         payout = _clamp_payout(after_dep - DEDUCTIBLE_INR, idv)
+        breakdown["depreciation_inr"] = round_half_up(dep_total)
+        breakdown["payout_before_cap_inr"] = round_half_up(after_dep - DEDUCTIBLE_INR)
+        breakdown["estimated_payable_inr"] = payout
+        car_age_out = age
 
-    if claim_type != "theft" and gross > TOTAL_LOSS_RATIO * idv:
+    if claim_type != "theft" and gross * 4 > idv * 3:      # >75% of IDV
         flags.append("TOTAL_LOSS_CANDIDATE")
     if payout > HIGH_VALUE_INR:
         flags.append("HIGH_VALUE")
     if policy.get("zero_dep_addon") and len(approved_this_year) >= ZERO_DEP_CLAIM_LIMIT:
         flags.append("ZERO_DEP_EXHAUSTED")
 
-    ncb_stake = int(round(policy["ncb_percent"] * policy["base_od_premium_inr"] / 100))  # M-9
+    # M-9: NCB at stake = ncb_percent x base OD premium, nearest rupee (half-up)
+    ncb_stake = round_half_up(Fraction(policy["ncb_percent"] * policy["base_od_premium_inr"], 100))
 
     # B3 triage: first matching rule wins
     network = bool(policy.get("_garage_network"))
@@ -232,9 +277,10 @@ def evaluate_claim(policy, claim, all_claims):
     def triage():
         if not (policy_start <= incident <= policy_end):                      # R1 (M-7)
             flags.append("POLICY_INACTIVE")
-            return ("REJECT_RECOMMENDED", 0,
-                    f"R1: incident {incident.isoformat()} is outside the policy period "
-                    f"{policy_start.isoformat()} to {policy_end.isoformat()} -> reject recommended (POLICY_INACTIVE)")
+            return ("REJECT_RECOMMENDED", 0, "R1",
+                    f"incident {incident.isoformat()} is outside the policy period "
+                    f"{policy_start.isoformat()} to {policy_end.isoformat()} -> reject recommended "
+                    "(POLICY_INACTIVE)")
         exclusions = []
         if declarations.get("driver_had_valid_licence") is False:
             exclusions.append("driver had no valid licence")
@@ -246,32 +292,35 @@ def evaluate_claim(policy, claim, all_claims):
             exclusions.append(f"cause is {cause}")
         if exclusions:                                                        # R2 (M-6)
             flags.append("EXCLUSION")
-            return ("REJECT_RECOMMENDED", 0,
-                    "R2: exclusion - " + "; ".join(exclusions) + " -> reject recommended (EXCLUSION)")
+            return ("REJECT_RECOMMENDED", 0, "R2",
+                    "exclusion - " + "; ".join(exclusions) + " -> reject recommended (EXCLUSION)")
         if missing_documents:                                                 # R3 (B1)
-            return ("DOCS_PENDING", payout,
-                    "R3: missing " + ", ".join(missing_documents) + " -> DOCS_PENDING, payout estimate still shown")
+            return ("DOCS_PENDING", payout, "R3",
+                    "missing " + ", ".join(missing_documents) + " -> DOCS_PENDING, payout estimate still shown")
         if claim_type == "theft" or "TOTAL_LOSS_CANDIDATE" in flags or "HIGH_VALUE" in flags:  # R4
-            return ("SENIOR_REVIEW", payout,
-                    "R4: " + ("theft" if claim_type == "theft" else
-                              "total-loss candidate" if "TOTAL_LOSS_CANDIDATE" in flags
-                              else "high value") + " -> SENIOR_REVIEW")
+            return ("SENIOR_REVIEW", payout, "R4",
+                    ("theft" if claim_type == "theft" else
+                     "total-loss candidate" if "TOTAL_LOSS_CANDIDATE" in flags
+                     else "high value") + " -> SENIOR_REVIEW")
         if "EARLY_CLAIM" in flags or "LATE_INTIMATION" in flags or "DUPLICATE_SUSPECTED" in flags:  # R5
             reason = next(f for f in ("EARLY_CLAIM", "LATE_INTIMATION", "DUPLICATE_SUSPECTED") if f in flags)
-            return ("MANUAL_REVIEW", payout, f"R5: {reason} -> MANUAL_REVIEW")
-        if ncb_stake > 0 and payout < ncb_stake:                              # R6 (M-9)
+            return ("MANUAL_REVIEW", payout, "R5", f"{reason} -> MANUAL_REVIEW")
+        if not skip_ncb and ncb_stake > 0 and payout < ncb_stake:            # R6 (M-9)
             flags.append("NCB_ADVISORY")
-            return ("CUSTOMER_CONFIRMATION_PENDING", payout,
-                    f"R6: payout Rs {payout:,} is less than the no-claim bonus at stake "
+            return ("CUSTOMER_CONFIRMATION_PENDING", payout, "R6",
+                    f"payout Rs {payout:,} is less than the no-claim bonus at stake "
                     f"(Rs {ncb_stake:,}) -> ask the customer (NCB_ADVISORY)")
         if payout <= FAST_TRACK_LIMIT_INR and network:                        # R7
-            return ("FAST_TRACK_APPROVED", payout,
-                    f"R7: payout Rs {payout:,} <= Rs {FAST_TRACK_LIMIT_INR:,} and garage "
+            return ("FAST_TRACK_APPROVED", payout, "R7",
+                    f"payout Rs {payout:,} <= Rs {FAST_TRACK_LIMIT_INR:,} and garage "
                     f"{garage_id} is in the network -> FAST_TRACK_APPROVED")
-        return ("MANUAL_REVIEW", payout,                                      # R8
-                f"R8: payout Rs {payout:,} is above the fast-track limit or garage is out of network -> MANUAL_REVIEW")
+        return ("MANUAL_REVIEW", payout, "R8",                               # R8
+                f"payout Rs {payout:,} is above the fast-track limit or garage is out of network "
+                "-> MANUAL_REVIEW")
 
-    status, payout, explanation = triage()
+    status, payout, rule, reason = triage()
+    explanation = f"{rule}: {reason}"
+    breakdown["estimated_payable_inr"] = payout
 
     # B4 notifications: an outbox template per event. Rejections are never messaged.
     notifications = ["ACK"]
@@ -284,16 +333,18 @@ def evaluate_claim(policy, claim, all_claims):
 
     return {
         "status": status,
+        "rule": rule,
+        "reason": reason,
         "flags": flags,
         "estimated_payable_inr": payout,
         "missing_documents": missing_documents,
         "notifications": notifications,
         "explanation": explanation,
+        "breakdown": breakdown,
         "gross_estimate_inr": gross,
         "ncb_stake_inr": ncb_stake,
         "approved_claims_this_year": len(approved_this_year),
-        "car_age_months": car_age_months(vehicle.get("first_registration_date"), claim["incident_date"])
-        if claim_type != "theft" else None,
+        "car_age_months": car_age_out,
     }
 
 
@@ -363,6 +414,14 @@ def customer_next_step(policy, claim, garage, engine):
             "body": f"This claim would pay about Rs {payout:,}. But claiming it resets your "
                     f"no-claim bonus, which is worth about Rs {engine['ncb_stake_inr']:,} off "
                     "next year's premium. Tell us whether to go ahead - until then nothing changes.",
+            "items": [],
+        }
+    if status == "WITHDRAWN":
+        return {
+            "level": "done",
+            "title": "You withdrew this claim",
+            "body": "Nothing more will happen with this claim and your no-claim bonus is "
+                    "not affected. You can file a new claim whenever you need to.",
             "items": [],
         }
     if status == "AUTO_CLOSED":
