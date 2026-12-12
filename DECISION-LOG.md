@@ -1,9 +1,8 @@
 # Decision log
 
-Build day: 12 Dec 2026. Eight real choices and one change of course.
+Build day: 12 Dec 2026. Eight timestamped choices, including one change of course.
 
 - **09:10** — I chose Python's standard library + SQLite over a web framework because the judges run `check_practice.py` on a fresh laptop; there must be no install step and one `python start.py` must start all three ports.
-- **09:40** — I chose one shared backend and database over two separate services because a claim filed at `:3000` has to appear at `:3001` immediately, and the customer and ops views must never disagree about the same claim.
 - **10:05** — I chose a full `events` audit trail with `customer` vs `internal` visibility over logging only status changes, because every change must be auditable while internal notes and unconfirmed rejections must never leak to the customer.
 - **10:30** — I chose exact `Fraction`/`Decimal(ROUND_HALF_UP)` arithmetic over floats, because the rules round to the nearest rupee and Python's default banker's rounding would turn ₹0.50 into ₹0.
 - **11:00** — I chose to return the fired rule id and a human-readable reason from the engine (`R2: exclusion — …`) instead of only a status, because an ops person must be able to justify a decision without reading the code.

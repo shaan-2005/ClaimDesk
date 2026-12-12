@@ -1,0 +1,231 @@
+﻿ClaimDesk — test evidence
+Generated: 2026-12-12 17:21:05
+Python: Python 3.13.2
+Commit: 6d00325aad68634a23880bb970f6331181db00a6 (customer: fix assistant close button (hidden was overridden by display:flex); greet once)
+
+===== 1. test_rules.py (26 engine unit tests) =====
+python : test_R1_policy_inactive (__main__.TestFlagsAndTriage.test_R1_policy_inactive) ... ok
+At line:9 char:1
++ python test_rules.py 2>&1 | Out-File -Append -Encoding utf8 $log
++ ~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (test_R1_policy_...nactive) ... ok:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+test_R2_exclusion (__main__.TestFlagsAndTriage.test_R2_exclusion) ... ok
+test_R3_missing_documents_wins_before_payout_rules 
+(__main__.TestFlagsAndTriage.test_R3_missing_documents_wins_before_payout_rules) ... ok
+test_R4_high_value_is_strictly_more_than_100000 
+(__main__.TestFlagsAndTriage.test_R4_high_value_is_strictly_more_than_100000) ... ok
+test_R4_total_loss_is_strictly_more_than_75pct 
+(__main__.TestFlagsAndTriage.test_R4_total_loss_is_strictly_more_than_75pct) ... ok
+test_R5_early_claim_manual_review (__main__.TestFlagsAndTriage.test_R5_early_claim_manual_review) ... ok
+test_R6_can_be_skipped_after_customer_continues 
+(__main__.TestFlagsAndTriage.test_R6_can_be_skipped_after_customer_continues) ... ok
+test_R6_is_strictly_less_than_ncb (__main__.TestFlagsAndTriage.test_R6_is_strictly_less_than_ncb) ... ok
+test_R7_limit_is_inclusive_at_25000 (__main__.TestFlagsAndTriage.test_R7_limit_is_inclusive_at_25000) ... ok
+test_R7_requires_network_garage (__main__.TestFlagsAndTriage.test_R7_requires_network_garage) ... ok
+test_duplicate_is_within_3_days_inclusive (__main__.TestFlagsAndTriage.test_duplicate_is_within_3_days_inclusive) ... 
+ok
+test_early_claim_boundary_is_strictly_under_15_days 
+(__main__.TestFlagsAndTriage.test_early_claim_boundary_is_strictly_under_15_days) ... ok
+test_first_matching_rule_wins (__main__.TestFlagsAndTriage.test_first_matching_rule_wins) ... ok
+test_late_intimation_is_more_than_7_days (__main__.TestFlagsAndTriage.test_late_intimation_is_more_than_7_days) ... ok
+test_rejected_and_auto_closed_do_not_count_as_duplicates 
+(__main__.TestFlagsAndTriage.test_rejected_and_auto_closed_do_not_count_as_duplicates) ... ok
+test_basic_depreciation_and_deductible (__main__.TestPayout.test_basic_depreciation_and_deductible) ... ok
+test_half_rupee_rounds_up (__main__.TestPayout.test_half_rupee_rounds_up) ... ok
+test_ncb_stake_rounds_half_up (__main__.TestPayout.test_ncb_stake_rounds_half_up) ... ok
+test_payout_cannot_go_below_zero (__main__.TestPayout.test_payout_cannot_go_below_zero) ... ok
+test_payout_is_capped_at_idv (__main__.TestPayout.test_payout_is_capped_at_idv) ... ok
+test_theft_is_idv_minus_deductible (__main__.TestPayout.test_theft_is_idv_minus_deductible) ... ok
+test_zero_dep_applies_to_first_two_approved (__main__.TestPayout.test_zero_dep_applies_to_first_two_approved) ... ok
+test_zero_dep_exhausted_after_two_approved (__main__.TestPayout.test_zero_dep_exhausted_after_two_approved) ... ok
+test_car_age_needs_full_months (__main__.TestRoundingAndAge.test_car_age_needs_full_months) ... ok
+test_metal_percent_boundaries (__main__.TestRoundingAndAge.test_metal_percent_boundaries) ... ok
+test_round_half_up (__main__.TestRoundingAndAge.test_round_half_up) ... ok
+
+----------------------------------------------------------------------
+Ran 26 tests in 0.004s
+
+OK
+
+===== 2. test_e2e.py (end-to-end API) =====
+== 1. Reset to seed data ==
+  PASS  reset returns ok
+  PASS  seed has 13 claims
+== 2. Customer: policy lookup with registration check ==
+  PASS  correct policy + reg -> found
+  PASS  wrong reg on correct policy -> rejected
+  PASS  unknown policy -> rejected
+  PASS  reg match ignores case/dashes
+== 3. Customer: file a claim (MP-1001, glass, estimate but no REPAIR_ESTIMATE doc) ==
+  PASS  claim filed
+  PASS  status is DOCS_PENDING (doc missing, like PC-2)
+  PASS  missing_documents lists REPAIR_ESTIMATE only
+  PASS  payout estimate still computed
+  PASS  notifications ACK + DOCS_MISSING
+== 4. Wrong registration on filing is blocked too ==
+  PASS  file with mismatched reg -> 400
+== 5. Ops: queue sees the new claim, filters and sorting work ==
+  PASS  new claim in queue
+  PASS  status filter finds it
+  PASS  every row in DOCS_PENDING filter really is DOCS_PENDING
+  PASS  waiting-longest sort is descending
+  PASS  closed claims sink below open ones
+== 6. Ops: claim detail shows everything ==
+  PASS  detail has policy, vehicle, docs, estimate, history, engine
+  PASS  engine explanation recorded
+  PASS  audit trail has FILED + engine + notification events
+== 7. Ops: change status + add internal note ==
+  PASS  status change ok
+  PASS  note added
+  PASS  audit trail recorded APPROVED
+  PASS  both notes in ops audit trail
+  PASS  notes are internal visibility
+  PASS  no-op status change is rejected
+== 8. Customer: sees the update, never the internal notes ==
+  PASS  customer sees new status APPROVED
+  PASS  customer wording is plain English
+  PASS  customer timeline has the status update
+  PASS  internal notes NOT in customer timeline
+  PASS  customer cannot see another policy's claim
+== 9. Customer can send a missing document; claim leaves DOCS_PENDING ==
+  PASS  filed as DOCS_PENDING with PHOTOS missing
+  PASS  wrong registration cannot send docs
+  PASS  empty document list rejected
+  PASS  PHOTOS accepted
+  PASS  claim re-triaged to FAST_TRACK_APPROVED
+  PASS  nothing missing any more
+  PASS  timeline records 'Documents received'
+  PASS  timeline records the approval update
+  PASS  banner now says approved
+  PASS  ops audit trail sees the customer's documents
+  PASS  cannot send docs once no longer DOCS_PENDING
+== 9a. Fix: idempotent filing - a lost confirmation never duplicates the claim ==
+  PASS  draft filed once
+  PASS  re-submitting the same draft returns the SAME claim id
+  PASS  no duplicate claim was created
+  PASS  a different draft key files a new claim
+== 9b. Fix: future incident dates and negative amounts are rejected ==
+  PASS  future incident date -> 400
+  PASS  malformed incident date -> 400
+  PASS  negative estimate amount -> 400
+  PASS  non-numeric estimate amount -> 400
+== 9c. Fix: ops approving Rs 0 - the customer must see Rs 0 ==
+  PASS  approve Rs 0 accepted
+  PASS  customer payout estimate is 0 (not hidden, not engine's number)
+  PASS  customer banner says approved for Rs 0
+  PASS  negative approved amount -> 400
+  PASS  non-numeric approved amount -> 400
+== 10. Persistence: data is in the file, survives restarts ==
+  PASS  new claim is in claimdesk.db
+== 11. Reset puts everything back ==
+  PASS  13 seed claims, new claim gone
+  PASS  CL-0111 is DOCS_PENDING with 1 reminder
+== 11a. Estimate lines: amounts are never silently dropped ==
+  PASS  a repair amount without an item name is rejected, not silently dropped
+  PASS  named lines are filed
+  PASS  tracking shows repair estimate total Rs 4,300 (not Rs 0)
+  PASS  tracking shows the engine payout Rs 3,300
+  PASS  a genuinely empty estimate still files and shows Rs 0 total
+  PASS  with no estimate lines the payout row stays hidden
+  PASS  a real estimate that nets to Rs 0 shows Rs 0, not a hidden row
+== 12. Level 2: NCB advisory -> customer chooses to go ahead (R6 skipped) ==
+  PASS  NCB claim lands in CUSTOMER_CONFIRMATION_PENDING (R6)
+  PASS  R6 flags NCB_ADVISORY and queues ACK + NCB_ADVISORY
+  PASS  payout shown even while asking the customer (Rs 3,300)
+  PASS  customer detail says a decision is pending
+  PASS  continue accepted
+  PASS  continue moves the claim through normal triage (R7 -> FAST_TRACK_APPROVED)
+  PASS  decision is recorded on the claim
+  PASS  timeline records the customer's choice
+  PASS  ops engine rule is no longer R6 after continue
+  PASS  customer cannot decide twice
+== 13. Level 2: NCB advisory -> customer withdraws the claim ==
+  PASS  second NCB claim is CUSTOMER_CONFIRMATION_PENDING
+  PASS  withdraw accepted
+  PASS  claim is WITHDRAWN
+  PASS  customer banner confirms the withdrawal
+  PASS  withdrawn claim is closed in ops
+  PASS  withdraw outbox message exists
+== 14. Level 2: rejection is never shown before ops confirms it ==
+  PASS  exclusion -> REJECT_RECOMMENDED with EXCLUSION
+  PASS  B4: rejection generates NO customer message
+  PASS  customer is NOT told it is rejected (says Under review)
+  PASS  ops detail shows the rule fired and the reason
+  PASS  ops detail has payout breakdown with deductible
+  PASS  ops is offered the confirm-rejection action
+  PASS  outbox holds only the ACK for an unconfirmed rejection
+  PASS  ops confirms the rejection
+  PASS  once confirmed, the customer sees Rejected
+== 15. Level 2: status_updated_at changes only on a real status change ==
+  PASS  claim needs two documents
+  PASS  still DOCS_PENDING after one of two documents
+  PASS  status_updated_at did NOT move (status unchanged)
+  PASS  status changes once the documents are complete
+  PASS  status_updated_at DID move on the real status change
+== 16. Level 2: SLA job is idempotent for the same 'now' ==
+  PASS  S1 reminder for CL-0111
+  PASS  S2 auto-close for CL-0113
+  PASS  S3 breach for CL-0115
+  PASS  re-running the same 'now' produces no duplicate actions
+  PASS  reminder counted once (seed 1 + 1 run = 2)
+  PASS  exactly one REMINDER in the outbox
+  PASS  exactly one SLA_BREACH in the outbox
+  PASS  a later 'now' can still act
+== 17. Level 2: filing writes the B4 outbox ==
+  PASS  outbox has ACK + DOCS_MISSING for a docs-pending claim
+  PASS  outbox entries are addressed to the customer
+
+105 passed, 0 failed
+
+===== 3. check_practice.py (judges' contract, 7 practice claims) =====
+PC-1   PASS
+PC-2   PASS
+PC-3   PASS
+PC-4   PASS
+PC-5   PASS
+PC-6   PASS
+PC-7   PASS
+
+run-sla answered with 3 action(s). Check them against the SLA rules yourself.
+
+PRACTICE: 7/7 claims match
+
+===== 4. test_assistant.py (Level 3 tools + guardrails) =====
+== 1. Policy verification ==
+  PASS  valid policy + registration verifies
+  PASS  policy payload has no internal fields
+  PASS  wrong registration is rejected
+  PASS  missing policy/reg asks for both
+== 2. Garages & documents ==
+  PASS  garages list returned
+  PASS  garages carry network flag & payment wording
+  PASS  glass documents returned with labels
+  PASS  unknown claim type rejected
+== 3. Filing guardrails ==
+  PASS  cannot file without explicit confirmation
+  PASS  missing required value is refused, not guessed
+  PASS  unknown cause rejected
+  PASS  unknown claim type rejected
+  PASS  estimate amount without item name rejected
+  PASS  negative estimate amount rejected
+== 4. Filing returns only customer-safe facts ==
+  PASS  valid claim files
+  PASS  client payload hides rule ids / flags / explanations
+  PASS  file_claim reports a plain status
+== 5. Claim status ==
+  PASS  status lists claims
+  PASS  single-claim status returns customer-safe fields
+== 6. Rejection wording guard ==
+  PASS  unconfirmed rejection is never repeated to the customer
+  PASS  normal replies pass through
+== 7. Argument parsing & endpoints ==
+  PASS  dict arguments pass through
+  PASS  JSON string arguments parse
+  PASS  bad JSON becomes empty dict
+  PASS  chat URL uses /v1 with a non-/v1 fallback
+
+25 passed, 0 failed
+
+DB reset to seed after tests.
