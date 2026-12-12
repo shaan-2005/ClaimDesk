@@ -370,15 +370,10 @@ function onFileIdentityInput() {
   $("file-policy-card").innerHTML = "";
   $("file-rest").hidden = true;
   if (switchedPolicy) clearClaimDraft();
+  // The verified details below are already cleared and hidden, so no warning text.
   const err = $("file-policy-error");
-  if (switchedPolicy) {
-    // The form below is already cleared and hidden, so box nothing extra.
-    err.textContent = "";
-    err.hidden = true;
-  } else {
-    err.textContent = "Registration changed — click “Find my policy” to verify again before filing.";
-    err.hidden = false;
-  }
+  err.textContent = "";
+  err.hidden = true;
 }
 
 function clearClaimDraft() {
