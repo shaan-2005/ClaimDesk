@@ -2,6 +2,8 @@
 
 Car insurance claims for both sides of the counter: a customer app for filing and tracking a claim in plain words, an ops desk for working the queue, and one shared backend with the triage, payout and SLA automation from the ops playbook.
 
+Project docs: [Product note](PRODUCT-NOTE.md) · [Decision log](DECISION-LOG.md).
+
 - **Customer app** → http://localhost:3000
 - **Ops app** → http://localhost:3001
 - **Backend API** → http://localhost:8000 (also serves the judges' `check_practice.py`)
