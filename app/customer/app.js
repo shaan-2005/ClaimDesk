@@ -2,7 +2,8 @@
 "use strict";
 
 const API = "http://localhost:8000";
-const state = { meta: null, policy: null, reg: "", policyNo: "", claimId: null, poll: null };
+const state = { meta: null, policy: null, reg: "", policyNo: "", claimId: null, poll: null,
+  draftKey: null };   // draftKey: makes re-submitting a lost confirmation return the same claim
 
 /* ---------- tiny helpers ---------- */
 const $ = (id) => document.getElementById(id);
@@ -22,6 +23,16 @@ const fmtDate = (d) => d ? new Date(d + (d.length === 10 ? "T00:00:00" : "")).to
 const fmtTs = (ts) => ts ? new Date(ts).toLocaleString("en-IN",
   { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "—";
 
+/* registration comparison the way the backend does it: letters+digits only */
+const normReg = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+/* today's date as YYYY-MM-DD in the user's local timezone */
+const todayStr = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const newDraftKey = () =>
+  "file-" + (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+
 function chipClass(status) {
   if (["FAST_TRACK_APPROVED", "APPROVED", "SETTLED"].includes(status)) return "chip-green";
   if (status === "DOCS_PENDING" || status === "CUSTOMER_CONFIRMATION_PENDING") return "chip-amber";
@@ -38,6 +49,10 @@ function show(view) {
 function go(view) {
   if (state.poll) { clearInterval(state.poll); state.poll = null; }
   if (view === "track") $("track-results").innerHTML = "";
+  if (view === "file" && $("file-success").innerHTML) {
+    $("file-success").innerHTML = "";   // previous filing's banner: coming back here means a new claim
+    $("file-rest").hidden = false;
+  }
   show(view);
 }
 
@@ -125,6 +140,12 @@ function renderClaim({ claim, policy, garage, status_plain, next_step, payout_es
 
   // The FIRST thing on the page: does the customer need to do anything?
   const icon = next_step.level === "action" ? "!" : next_step.level === "done" ? "✓" : "i";
+  // Remember which boxes the customer had ticked, so the 8-second refresh
+  // re-rendering this panel doesn't wipe their selection mid-way.
+  const prevTicks = {};
+  for (const el of document.querySelectorAll("#next-step input[data-send]")) {
+    prevTicks[el.dataset.send] = el.checked;
+  }
   let docPanel = "";
   if (claim.status === "DOCS_PENDING" && (claim.missing_documents || []).length) {
     docPanel = `
@@ -132,7 +153,7 @@ function renderClaim({ claim, policy, garage, status_plain, next_step, payout_es
         <p class="hint">Tick what you can send us now — the claim moves forward the moment we have it.</p>
         ${(claim.missing_documents || []).map((code) => `
           <label class="doc-tick">
-            <input type="checkbox" data-send="${esc(code)}" checked>
+            <input type="checkbox" data-send="${esc(code)}">
             ${esc(docLabel(code))}
           </label>`).join("")}
         <button class="btn btn-primary" onclick="sendDocuments()">Send documents</button>
@@ -146,6 +167,10 @@ function renderClaim({ claim, policy, garage, status_plain, next_step, payout_es
       ${next_step.items?.length ? `<ul>${next_step.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : ""}
       ${docPanel}
     </div>`;
+  // Put the customer's ticks back exactly as they were.
+  for (const el of document.querySelectorAll("#next-step input[data-send]")) {
+    if (el.dataset.send in prevTicks) el.checked = prevTicks[el.dataset.send];
+  }
 
   const evItems = events.map((e) => `
     <li>
@@ -166,10 +191,11 @@ function renderClaim({ claim, policy, garage, status_plain, next_step, payout_es
   const lines = (claim.estimate || []).map((l) =>
     `<div class="row"><span>${esc(l.item)} <span class="muted">(${esc(l.part_type)})</span></span>
      <span>${inr(l.amount_inr)}</span></div>`).join("");
+  const showPayout = payout_estimate_inr !== null && payout_estimate_inr !== undefined;
   const amounts = `
     <div class="amounts">
       <div class="row"><span>Repair estimate total</span><span>${inr(claim.estimate_total_inr)}</span></div>
-      ${payout_estimate_inr ? `<div class="row total"><span>Our current estimate to pay you</span>
+      ${showPayout ? `<div class="row total"><span>Our current estimate to pay you</span>
         <span>${inr(payout_estimate_inr)}</span></div>
         <div class="note">After depreciation and the ₹1,000 deductible. The final amount is confirmed during review.</div>` : ""}
     </div>`;
@@ -253,7 +279,8 @@ async function initFileForm() {
   $("f-cause").innerHTML = m.causes.map((c) => `<option value="${c.value}">${esc(c.label)}</option>`).join("");
   $("f-garage").innerHTML = '<option value="">Choose a garage…</option>' + m.garages.map((g) =>
     `<option value="${g.garage_id}">${esc(g.name)} — ${esc(g.city)}${g.network ? " (network)" : " (out of network)"}</option>`).join("");
-  $("f-incident").value = new Date().toISOString().slice(0, 10);
+  $("f-incident").value = todayStr();
+  $("f-incident").max = todayStr();   // the incident can't be in the future
   $("f-type").onchange = renderDocTicks;
   $("f-garage").onchange = garageNote;
   if (!$("f-lines").rows.length) addLine();
@@ -292,6 +319,46 @@ async function lookupPolicy() {
   }
 }
 
+/* Fix: if the policy number or registration is edited after verification,
+   the customer must re-verify before filing. Switching to a different policy
+   wipes the old claim details and document selections - they belong to
+   the previous car. */
+function onFileIdentityInput() {
+  if (!state.policy) return;                    // nothing verified yet
+  const p = $("file-policy").value.trim().toUpperCase();
+  const r = normReg($("file-reg").value);
+  const vp = state.policy.policy_no.toUpperCase();
+  const vr = normReg(state.policy.reg_no);
+  if (p === vp && r === vr) return;             // still the verified identity
+  const switchedPolicy = p !== vp;
+  state.policy = null;                          // verification is void now
+  state.draftKey = null;                        // a new identity means a new claim
+  $("file-policy-card").innerHTML = "";
+  $("file-rest").hidden = true;
+  if (switchedPolicy) clearClaimDraft();
+  const err = $("file-policy-error");
+  err.textContent = switchedPolicy
+    ? "Policy changed — the claim details below were for the other car. "
+      + "Click “Find my policy” to verify this one and start fresh."
+    : "Registration changed — click “Find my policy” to verify again before filing.";
+  err.hidden = false;
+}
+
+function clearClaimDraft() {
+  // Blank slate for the next car: claim details + document selections.
+  if (!state.meta) return;
+  $("f-desc").value = "";
+  $("f-incident").value = todayStr();
+  $("f-garage").value = "";
+  $("f-licence").checked = true;
+  $("f-alcohol").checked = false;
+  $("f-commercial").checked = false;
+  $("f-lines").innerHTML = "";
+  addLine();
+  garageNote();
+  renderDocTicks(true);        // re-rendered with nothing ticked
+}
+
 function garageNote() {
   const g = state.meta.garages.find((x) => x.garage_id === $("f-garage").value);
   $("garage-note").textContent = !g ? "" :
@@ -299,10 +366,10 @@ function garageNote() {
               : "Out-of-network garage — you pay the garage and we reimburse you.";
 }
 
-function renderDocTicks() {
+function renderDocTicks(resetChecked = false) {
   const type = $("f-type").value;
   const required = requiredDocsFor(type);
-  const checked = [...document.querySelectorAll("#f-docs input:checked")]
+  const checked = resetChecked ? [] : [...document.querySelectorAll("#f-docs input:checked")]
     .map((el) => el.dataset.doc);
   $("f-docs").innerHTML = Object.keys(state.meta.doc_labels).map((code) => `
     <label class="doc-tick">
@@ -337,10 +404,17 @@ async function submitClaim() {
   err.hidden = true;
   const fail = (msg) => { err.textContent = msg; err.hidden = false; window.scrollTo(0, document.body.scrollHeight); };
   if (!state.policy) return fail("Find your policy first.");
+  // The policy/registration inputs must still match what we verified.
+  if ($("file-policy").value.trim().toUpperCase() !== state.policy.policy_no.toUpperCase()
+    || normReg($("file-reg").value) !== normReg(state.policy.reg_no)) {
+    $("file-rest").hidden = true;
+    return fail("Your policy or registration changed — click “Find my policy” to verify again before filing.");
+  }
   const incident = $("f-incident").value;
   const description = $("f-desc").value.trim();
   const garage = $("f-garage").value;
   if (!incident) return fail("Please add the date of the incident.");
+  if (incident > todayStr()) return fail("The incident date can't be in the future — please check it.");
   if (!description) return fail("Please tell us briefly what happened — even a few words help.");
   if (!garage) return fail("Please choose a garage (or the nearest one to you).");
 
@@ -351,7 +425,18 @@ async function submitClaim() {
     part_type: tr.querySelector(".line-type").value,
     amount_inr: Number(tr.querySelector(".line-amt").value || 0),
   })).filter((l) => l.item);
+  for (const l of estimate) {
+    if (!Number.isFinite(l.amount_inr)) return fail("Each repair amount must be a number.");
+    if (l.amount_inr < 0) return fail("Repair amounts can't be negative — please check the estimate lines.");
+  }
 
+  // One draft = one claim. If the save succeeds but this confirmation is lost
+  // (network drop, accidental refresh, second click), re-submitting with the
+  // same key returns the claim that was already filed - no duplicate.
+  if (!state.draftKey) state.draftKey = newDraftKey();
+
+  const btn = document.querySelector("#view-file .btn-lg");
+  btn.disabled = true;
   try {
     const out = await api("/api/claims", {
       method: "POST",
@@ -359,6 +444,7 @@ async function submitClaim() {
       body: JSON.stringify({
         policy_no: state.policyNo,
         reg_no: state.reg,                       // checked at lookup; backend re-verifies if present
+        idempotency_key: state.draftKey,         // retry-safety: same draft, same claim
         claim_type: $("f-type").value,
         incident_date: incident,
         description,
@@ -374,19 +460,25 @@ async function submitClaim() {
       }),
     });
     state.claimId = out.claim_id;
+    state.draftKey = null;      // filed and confirmed - a new submit starts a new claim
     renderSuccess(out);
   } catch (e) {
     fail(e.message);
+  } finally {
+    btn.disabled = false;
   }
 }
 
 function renderSuccess(out) {
   $("file-rest").hidden = true;
-  const missingNote = out.missing_document_labels.length
+  const missing = out.missing_document_labels || [];
+  const next = out.next_step;
+  const icon = next?.level === "action" ? "!" : next?.level === "done" ? "✓" : "i";
+  const missingNote = missing.length
     ? `<div class="next-step action" style="text-align:left;margin-top:18px">
-         <h2><span class="icon">!</span>Documents pending</h2>
-         <p style="margin:0">Please send us: <strong>${esc(out.missing_document_labels.join(", "))}</strong>.
-         Your claim is filed and saved — you can send them from the tracking page whenever you're ready.</p>
+         <h2><span class="icon">!</span>One more thing: documents pending</h2>
+         <p style="margin:0">Please send us: <strong>${esc(missing.join(", "))}</strong>.
+         Your claim is filed and saved — you can send them right now, or from the tracking page whenever you're ready.</p>
        </div>`
     : "";
   $("file-success").innerHTML = `
@@ -394,14 +486,22 @@ function renderSuccess(out) {
       <span class="icon-big">✓</span>
       <h2 style="margin:14px 0 2px">Your claim is filed</h2>
       <div class="claim-ref">${esc(out.claim_id)}</div>
+      <p class="muted" style="margin:8px 0 0">Keep this claim ID handy — use it with your policy number
+        to track the claim any time.</p>
       <p class="muted" style="margin:8px 0 0">Status right now:
         <span class="chip ${chipClass(out.status)}">${esc(out.status_plain)}</span></p>
+      ${next ? `<div class="next-step ${next.level}" style="text-align:left;margin-top:18px">
+        <h2><span class="icon">${icon}</span>What happens next</h2>
+        <p style="margin:0">${esc(next.title)}. ${esc(next.body)}</p>
+        ${next.items?.length ? `<ul>${next.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : ""}
+      </div>` : ""}
       ${missingNote}
       <div class="success-actions">
-        ${out.missing_document_labels.length
+        ${missing.length
           ? `<button class="btn btn-primary" onclick="trackAfterFile(true)">Send documents now</button>`
           : `<button class="btn btn-primary" onclick="trackAfterFile(true)">Track this claim</button>`}
         <button class="btn btn-ghost" onclick="trackAfterFile(false)">All my claims</button>
+        <button class="btn btn-ghost" onclick="fileAnother()">File another claim</button>
       </div>
     </div>`;
   window.scrollTo(0, 0);
@@ -416,9 +516,22 @@ function trackAfterFile(openClaimDetail) {
   });
 }
 
+/* fresh claim on the same (still-verified) policy */
+function fileAnother() {
+  state.claimId = null;
+  state.draftKey = null;
+  clearClaimDraft();
+  $("file-success").innerHTML = "";
+  $("file-rest").hidden = false;
+  window.scrollTo(0, 0);
+}
+
 /* ---------- boot ---------- */
 document.addEventListener("DOMContentLoaded", () => {
   loadMeta().catch(() => {});
   $("track-reg").addEventListener("keydown", (e) => e.key === "Enter" && findClaims());
   $("track-policy").addEventListener("keydown", (e) => e.key === "Enter" && findClaims());
+  // Re-verify whenever the policy/registration identity is edited after lookup.
+  $("file-policy").addEventListener("input", onFileIdentityInput);
+  $("file-reg").addEventListener("input", onFileIdentityInput);
 });

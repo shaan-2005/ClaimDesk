@@ -10,6 +10,7 @@ Run:  python backend/server.py
 import json
 import re
 import urllib.parse
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -21,6 +22,17 @@ OPS_APP_ORIGINS = "*"          # the two static apps run on other ports, so allo
 
 def _labels(codes):
     return [rules.DOC_LABELS.get(c, c) for c in codes]
+
+
+def _payout_estimate(claim, engine):
+    """What the customer is told the claim is worth. An ops-set amount
+    (including Rs 0) always wins over the engine's estimate; when nothing
+    has been estimated yet we return None so the UI hides the row."""
+    approved = claim.get("approved_amount_inr")
+    if approved is not None:
+        return int(approved)          # Rs 0 is a real answer - show it
+    est = engine["estimated_payable_inr"]
+    return int(est) if est else None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -204,8 +216,7 @@ class Handler(BaseHTTPRequestHandler):
             "garage": garage,
             "status_plain": claim["status_plain"],
             "next_step": rules.customer_next_step(policy, claim, garage, engine),
-            "payout_estimate_inr": int(claim.get("approved_amount_inr")
-                                       or engine["estimated_payable_inr"] or 0),
+            "payout_estimate_inr": _payout_estimate(claim, engine),
             "missing_document_labels": _labels(claim["missing_documents"] or []),
             "events": events,
         })
@@ -277,8 +288,7 @@ class Handler(BaseHTTPRequestHandler):
                 "garage": garage,
                 "status_plain": claim["status_plain"],
                 "next_step": rules.customer_next_step(policy, claim, garage, engine),
-                "payout_estimate_inr": int(claim.get("approved_amount_inr")
-                                           or engine["estimated_payable_inr"] or 0),
+                "payout_estimate_inr": _payout_estimate(claim, engine),
                 "missing_document_labels": _labels(claim["missing_documents"] or []),
                 "events": events,
             })
@@ -291,8 +301,17 @@ class Handler(BaseHTTPRequestHandler):
         if not policy_no:
             self._send(400, {"error": "policy_no is required"})
             return
+        # A lost confirmation must never file the same claim twice: the customer
+        # app sends the same idempotency_key when it re-submits a draft, and the
+        # original claim (with its original response) comes back instead.
+        idem_key = str(body.get("idempotency_key") or "").strip()
         dbx = db.conn()
         try:
+            if idem_key:
+                found = db.get_idempotent(dbx, idem_key)
+                if found and db.get_claim(dbx, found[0]):
+                    self._send(200, json.loads(found[1]))
+                    return
             policy = db.get_policy(dbx, policy_no)
             if not policy:
                 self._send(404, {"error": f"Unknown policy_no {policy_no}"})
@@ -306,9 +325,32 @@ class Handler(BaseHTTPRequestHandler):
             if claim_type not in rules.CLAIM_TYPES:
                 self._send(400, {"error": f"claim_type must be one of {sorted(rules.CLAIM_TYPES)}"})
                 return
-            if not rules.parse_ts(body.get("incident_date")):
-                self._send(400, {"error": "incident_date must be YYYY-MM-DD"})
+            # Invalid or future incident dates are rejected outright; the form
+            # blocks them too, but the API has to hold on its own.
+            try:
+                incident_when = date.fromisoformat(str(body.get("incident_date") or ""))
+            except ValueError:
+                self._send(400, {"error": "Please give the date of the incident (YYYY-MM-DD)."})
                 return
+            if incident_when > rules.parse_ts(db.now_ist()).date():
+                self._send(400, {"error": "The incident date can't be in the future. "
+                                           "Please check it and try again."})
+                return
+            # Estimate lines: amounts must be numbers, never negative.
+            for line in (body.get("estimate") or []):
+                if not str(line.get("item", "")).strip():
+                    continue            # lines without an item are dropped anyway
+                amt = line.get("amount_inr")
+                if amt is None:
+                    continue
+                try:
+                    amt = float(amt)
+                except (TypeError, ValueError):
+                    self._send(400, {"error": "Estimate amounts must be numbers."})
+                    return
+                if amt < 0:
+                    self._send(400, {"error": "Estimate amounts can't be negative."})
+                    return
 
             claim_id = body.get("claim_id") or db.next_claim_id(dbx)
             if db.get_claim(dbx, claim_id):
@@ -331,7 +373,8 @@ class Handler(BaseHTTPRequestHandler):
                 "documents_submitted": [str(d) for d in (body.get("documents_submitted") or [])],
                 "estimate": estimate,
             }
-            engine, _, _ = db.run_engine_for_claim(dbx, claim)
+            engine, eng_policy, eng_garage = db.run_engine_for_claim(dbx, claim)
+            claim["status"] = engine["status"]      # customer_next_step() reads this
             now = db.now_ist()
             dbx.execute(
                 "INSERT INTO claims VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -349,8 +392,7 @@ class Handler(BaseHTTPRequestHandler):
                 text = _notification_text(template, engine)
                 db.insert_event(dbx, claim_id, now, "system", "NOTIFICATION", "customer",
                                 _notification_title(template), text)
-            dbx.commit()
-            self._send(200, {
+            response = {
                 "claim_id": claim_id,
                 "status": engine["status"],
                 "flags": engine["flags"],
@@ -361,7 +403,12 @@ class Handler(BaseHTTPRequestHandler):
                 "status_plain": rules.STATUS_INFO[engine["status"]]["customer_plain"],
                 "missing_document_labels": _labels(engine["missing_documents"]),
                 "explanation": engine["explanation"],
-            })
+                "next_step": rules.customer_next_step(eng_policy, claim, eng_garage, engine),
+            }
+            if idem_key:
+                db.store_idempotent(dbx, idem_key, claim_id, response)
+            dbx.commit()
+            self._send(200, response)
         finally:
             dbx.close()
 
@@ -500,6 +547,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         note = str(body.get("note") or "").strip()
         has_amount = "approved_amount_inr" in body and body.get("approved_amount_inr") is not None
+        new_amount = None
+        if has_amount:
+            # Rs 0 is a valid approved amount; negatives and non-numbers are not.
+            try:
+                new_amount = int(round(float(body["approved_amount_inr"])))
+            except (TypeError, ValueError):
+                self._send(400, {"error": "approved_amount_inr must be a number"})
+                return
+            if new_amount < 0:
+                self._send(400, {"error": "The approved amount can't be negative."})
+                return
         dbx = db.conn()
         try:
             claim = db.get_claim(dbx, claim_id)
@@ -513,7 +571,7 @@ class Handler(BaseHTTPRequestHandler):
             now = db.now_ist()
             amount = claim.get("approved_amount_inr")
             if has_amount:
-                amount = _as_int(body["approved_amount_inr"])
+                amount = new_amount
             dbx.execute(
                 "UPDATE claims SET status = ?, status_updated_at = ?, approved_amount_inr = ? "
                 "WHERE claim_id = ?", (new_status, now, amount, claim_id))
@@ -592,9 +650,9 @@ def _notification_text(template, engine):
 
 
 def _status_customer_detail(new_status, amount):
-    if new_status in ("FAST_TRACK_APPROVED", "APPROVED") and amount:
+    if new_status in ("FAST_TRACK_APPROVED", "APPROVED") and amount is not None:
         return f"Good news: your claim is approved for Rs {int(amount):,}."
-    if new_status == "SETTLED" and amount:
+    if new_status == "SETTLED" and amount is not None:
         return f"Your claim is settled. Rs {int(amount):,} has been paid."
     return ""
 

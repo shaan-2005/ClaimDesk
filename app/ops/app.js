@@ -218,7 +218,12 @@ function waitText(updated, now, closed) {
 async function saveStatus(withNote) {
   const body = { status: $("d-status").value };
   const amount = $("d-amount").value.trim();
-  if (amount !== "") body.approved_amount_inr = Number(amount);
+  if (amount !== "") {
+    const n = Number(amount);
+    if (!Number.isFinite(n)) { flash("The approved amount must be a number."); return; }
+    if (n < 0) { flash("The approved amount can't be negative."); return; }
+    body.approved_amount_inr = n;      // 0 is a valid amount and is stored as-is
+  }
   const note = $("d-note").value.trim();
   if (withNote && note) body.note = note;
   try {

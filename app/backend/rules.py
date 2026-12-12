@@ -339,7 +339,12 @@ def customer_next_step(policy, claim, garage, engine):
     do anything? Returns {"level": "action"|"info"|"done", "title", "body", "items"}."""
     status = claim["status"]
     missing = engine["missing_documents"]
-    payout = int(claim.get("approved_amount_inr") or engine["estimated_payable_inr"] or 0)
+    # An ops-set approved amount wins, and Rs 0 is a real answer: it must be
+    # shown, not silently replaced by the engine's estimate.
+    payout = claim.get("approved_amount_inr")
+    if payout is None:
+        payout = engine["estimated_payable_inr"] or 0
+    payout = int(payout)
     garage_name = (garage or {}).get("name") if garage else None
     network = bool((garage or {}).get("network"))
 

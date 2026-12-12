@@ -159,9 +159,69 @@ code, out = call("POST", f"/api/my/claims/{id2}/documents",
                  {"policy_no": "MP-1006", "reg_no": "KA-03-LM-4321", "documents": ["FIR"]})
 check("cannot send docs once no longer DOCS_PENDING", code == 400)
 
+print("== 9a. Fix: idempotent filing - a lost confirmation never duplicates the claim ==")
+import datetime as _dt
+today = _dt.date.today().isoformat()
+tomorrow = (_dt.date.today() + _dt.timedelta(days=1)).isoformat()
+draft = {
+    "policy_no": "MP-1002", "reg_no": "MH-12-CD-5678", "claim_type": "glass",
+    "incident_date": today, "garage_id": "G-01",
+    "description": "Parking lot scuff cracked the rear door glass.",
+    "declarations": {"driver_had_valid_licence": True, "alcohol_involved": False,
+                     "commercial_use": False, "cause": "glass_damage"},
+    "documents_submitted": ["RC", "PHOTOS", "REPAIR_ESTIMATE"],
+    "estimate": [{"item": "Glass", "part_type": "glass", "amount_inr": 6000}],
+    "idempotency_key": "test-draft-42",
+}
+code, out = call("POST", "/api/claims", draft)
+id3 = out.get("claim_id")
+check("draft filed once", code == 200 and id3, json.dumps(out)[:200])
+code, out = call("GET", "/api/claims?status=ALL&sort=newest")
+n_before = len(out["claims"])
+# The "lost confirmation" scenario: the save went through, the customer never
+# saw it, so they click Submit again with the same draft key.
+code, out = call("POST", "/api/claims", draft)
+check("re-submitting the same draft returns the SAME claim id",
+      code == 200 and out.get("claim_id") == id3, f"got {out.get('claim_id')}, wanted {id3}")
+code, out = call("GET", "/api/claims?status=ALL&sort=newest")
+check("no duplicate claim was created", len(out["claims"]) == n_before,
+      f"{n_before} -> {len(out['claims'])}")
+code, out = call("POST", "/api/claims", dict(draft, idempotency_key="test-draft-43"))
+check("a different draft key files a new claim", code == 200 and out.get("claim_id") != id3)
+
+print("== 9b. Fix: future incident dates and negative amounts are rejected ==")
+code, out = call("POST", "/api/claims", dict(draft, idempotency_key="bad-future", incident_date=tomorrow))
+check("future incident date -> 400", code == 400, f"got {code} {json.dumps(out)[:120]}")
+code, out = call("POST", "/api/claims", dict(draft, idempotency_key="bad-format", incident_date="31-12-2026"))
+check("malformed incident date -> 400", code == 400, f"got {code}")
+code, out = call("POST", "/api/claims", dict(draft, idempotency_key="bad-neg",
+               estimate=[{"item": "Glass", "part_type": "glass", "amount_inr": -6000}]))
+check("negative estimate amount -> 400", code == 400, f"got {code}")
+code, out = call("POST", "/api/claims", dict(draft, idempotency_key="bad-text",
+               estimate=[{"item": "Glass", "part_type": "glass", "amount_inr": "cheap"}]))
+check("non-numeric estimate amount -> 400", code == 400, f"got {code}")
+
+print("== 9c. Fix: ops approving Rs 0 - the customer must see Rs 0 ==")
+code, out = call("POST", f"/api/claims/{id3}/status",
+                 {"status": "APPROVED", "approved_amount_inr": 0,
+                  "note": "Glass already replaced by the dealer; zero payable under the terms."})
+check("approve Rs 0 accepted", code == 200, f"got {code}")
+code, out = call("GET", f"/api/my/claims/{id3}?policy_no=MP-1002&reg_no=MH-12-CD-5678")
+check("customer payout estimate is 0 (not hidden, not engine's number)",
+      out.get("payout_estimate_inr") == 0, f"got {out.get('payout_estimate_inr')}")
+check("customer banner says approved for Rs 0", "Rs 0" in out["next_step"]["title"],
+      out["next_step"]["title"])
+code, out = call("POST", f"/api/claims/{id3}/status",
+                 {"status": "APPROVED", "approved_amount_inr": -100})
+check("negative approved amount -> 400", code == 400, f"got {code}")
+code, out = call("POST", f"/api/claims/{id3}/status",
+                 {"status": "APPROVED", "approved_amount_inr": "lots"})
+check("non-numeric approved amount -> 400", code == 400, f"got {code}")
+
 print("== 10. Persistence: data is in the file, survives restarts ==")
 import sqlite3
-con = sqlite3.connect(r"app/data/claimdesk.db")
+from pathlib import Path
+con = sqlite3.connect(Path(__file__).resolve().parent / "data" / "claimdesk.db")
 n = con.execute("SELECT COUNT(*) FROM claims WHERE claim_id = ?", (new_id,)).fetchone()[0]
 con.close()
 check("new claim is in claimdesk.db", n == 1)

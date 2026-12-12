@@ -61,6 +61,10 @@ CREATE TABLE IF NOT EXISTS events (
     claim_id TEXT, ts TEXT, actor TEXT, type TEXT, visibility TEXT,
     title TEXT, detail TEXT, old_status TEXT, new_status TEXT
 );
+CREATE TABLE IF NOT EXISTS claim_idempotency (
+    idempotency_key TEXT PRIMARY KEY, claim_id TEXT NOT NULL,
+    response_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
 """
 
 
@@ -174,7 +178,8 @@ def reset_db():
     db = conn()
     try:
         db.executescript("DROP TABLE IF EXISTS events; DROP TABLE IF EXISTS claims;"
-                         "DROP TABLE IF EXISTS policies; DROP TABLE IF EXISTS garages;")
+                         "DROP TABLE IF EXISTS policies; DROP TABLE IF EXISTS garages;"
+                         "DROP TABLE IF EXISTS claim_idempotency;")
         db.commit()
     finally:
         db.close()
@@ -243,6 +248,18 @@ def next_claim_id(db):
         "ORDER BY CAST(SUBSTR(claim_id, 4) AS INTEGER) DESC LIMIT 1").fetchone()
     highest = int(row["claim_id"][3:]) if row else 100
     return f"CL-{highest + 1:04d}"
+
+
+def get_idempotent(db, key):
+    """(claim_id, response_json) filed under this draft key, or None."""
+    row = db.execute("SELECT claim_id, response_json FROM claim_idempotency "
+                     "WHERE idempotency_key = ?", (key,)).fetchone()
+    return (row["claim_id"], row["response_json"]) if row else None
+
+
+def store_idempotent(db, key, claim_id, response):
+    db.execute("INSERT OR REPLACE INTO claim_idempotency VALUES (?,?,?,?)",
+               (key, claim_id, json.dumps(response, ensure_ascii=False), now_ist()))
 
 
 def run_engine_for_claim(db, claim):
