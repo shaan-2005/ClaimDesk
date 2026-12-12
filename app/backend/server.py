@@ -33,7 +33,9 @@ def _payout_estimate(claim, engine):
     if approved is not None:
         return int(approved)          # Rs 0 is a real answer - show it
     est = engine["estimated_payable_inr"]
-    return int(est) if est else None
+    # A real estimate that nets to Rs 0 after the deductible is still a real
+    # answer and must be shown. Hide the row only when nothing was estimated.
+    return int(est) if (claim.get("estimate") or est) else None
 
 
 def _enqueue_notification(dbx, claim_id, ts, template, engine):
@@ -419,10 +421,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, {"error": "The incident date can't be in the future. "
                                            "Please check it and try again."})
                 return
-            # Estimate lines: amounts must be numbers, never negative.
+            # Estimate lines: amounts must be numbers, never negative, and a
+            # line with money attached needs an item name (never drop it silently).
             for line in (body.get("estimate") or []):
                 if not str(line.get("item", "")).strip():
-                    continue            # lines without an item are dropped anyway
+                    raw_amt = line.get("amount_inr")
+                    if raw_amt in (None, ""):
+                        continue        # truly empty line
+                    try:
+                        blank_amt = float(raw_amt)
+                    except (TypeError, ValueError):
+                        self._send(400, {"error": "Estimate amounts must be numbers."})
+                        return
+                    if blank_amt != 0:
+                        self._send(400, {"error": "Each repair estimate line with an amount "
+                                                  "needs a short item name."})
+                        return
+                    continue
                 amt = line.get("amount_inr")
                 if amt is None:
                     continue

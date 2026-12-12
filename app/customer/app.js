@@ -51,6 +51,7 @@ function go(view) {
   if (view === "track") $("track-results").innerHTML = "";
   if (view === "file" && $("file-success").innerHTML) {
     $("file-success").innerHTML = "";   // previous filing's banner: coming back here means a new claim
+    $("file-success").hidden = true;
     $("file-rest").hidden = false;
   }
   show(view);
@@ -452,14 +453,22 @@ async function submitClaim() {
 
   const documents_submitted = [...document.querySelectorAll("#f-docs input:checked")]
     .map((el) => el.dataset.doc);
-  const estimate = [...document.querySelectorAll("#f-lines tr")].map((tr) => ({
-    item: tr.querySelector(".line-item").value.trim(),
-    part_type: tr.querySelector(".line-type").value,
-    amount_inr: Number(tr.querySelector(".line-amt").value || 0),
-  })).filter((l) => l.item);
-  for (const l of estimate) {
-    if (!Number.isFinite(l.amount_inr)) return fail("Each repair amount must be a number.");
-    if (l.amount_inr < 0) return fail("Repair amounts can't be negative — please check the estimate lines.");
+  const estimate = [];
+  for (const tr of document.querySelectorAll("#f-lines tr")) {
+    const item = tr.querySelector(".line-item").value.trim();
+    const amount = Number(tr.querySelector(".line-amt").value || 0);
+    // A row with neither a name nor an amount is just an empty row: ignore it.
+    if (!item && !amount) continue;
+    // Never silently drop an amount the customer typed: it must have a name,
+    // otherwise the form total and the saved claim disagree (and tracking shows ₹0).
+    if (!item) return fail("Please give each repair line a short name (for example “Front bumper”).");
+    if (!Number.isFinite(amount)) return fail("Each repair amount must be a number.");
+    if (amount < 0) return fail("Repair amounts can't be negative — please check the estimate lines.");
+    estimate.push({
+      item,
+      part_type: tr.querySelector(".line-type").value,
+      amount_inr: amount,
+    });
   }
 
   // One draft = one claim. If the save succeeds but this confirmation is lost
@@ -503,6 +512,7 @@ async function submitClaim() {
 
 function renderSuccess(out) {
   $("file-rest").hidden = true;
+  $("file-success").hidden = false;
   const missing = out.missing_document_labels || [];
   const next = out.next_step;
   const icon = next?.level === "action" ? "!" : next?.level === "done" ? "✓" : "i";
@@ -554,6 +564,7 @@ function fileAnother() {
   state.draftKey = null;
   clearClaimDraft();
   $("file-success").innerHTML = "";
+  $("file-success").hidden = true;
   $("file-rest").hidden = false;
   window.scrollTo(0, 0);
 }

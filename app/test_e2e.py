@@ -234,6 +234,49 @@ check("13 seed claims, new claim gone", len(ids) == 13 and new_id not in ids)
 check("CL-0111 is DOCS_PENDING with 1 reminder",
       next(c for c in out["claims"] if c["claim_id"] == "CL-0111")["status"] == "DOCS_PENDING")
 
+print("== 11a. Estimate lines: amounts are never silently dropped ==")
+call("POST", "/api/admin/reset")
+est_base = {
+    "policy_no": "MP-1006", "reg_no": "KA-03-LM-4321", "claim_type": "glass",
+    "incident_date": "2026-12-05", "reported_at": "2026-12-05T09:00:00", "garage_id": "G-01",
+    "description": "Cracked windscreen.", "declarations": {
+        "driver_had_valid_licence": True, "alcohol_involved": False,
+        "commercial_use": False, "cause": "glass_damage"},
+    "documents_submitted": [],          # no documents ticked, like the reported case
+}
+code, out = call("POST", "/api/claims", dict(est_base, idempotency_key="blank-item", estimate=[
+    {"item": "", "part_type": "glass", "amount_inr": 3500},
+    {"item": "", "part_type": "labour", "amount_inr": 800},
+]))
+check("a repair amount without an item name is rejected, not silently dropped",
+      code == 400, f"got {code} {json.dumps(out)[:120]}")
+code, out = call("POST", "/api/claims", dict(est_base, idempotency_key="named-items", estimate=[
+    {"item": "Glass", "part_type": "glass", "amount_inr": 3500},
+    {"item": "Labour", "part_type": "labour", "amount_inr": 800},
+]))
+eid = out.get("claim_id")
+check("named lines are filed", code == 200 and eid)
+code, out = call("GET", f"/api/my/claims/{eid}?policy_no=MP-1006&reg_no=KA-03-LM-4321")
+check("tracking shows repair estimate total Rs 4,300 (not Rs 0)",
+      out["claim"]["estimate_total_inr"] == 4300, out["claim"]["estimate_total_inr"])
+check("tracking shows the engine payout Rs 3,300", out.get("payout_estimate_inr") == 3300,
+      out.get("payout_estimate_inr"))
+code, out = call("POST", "/api/claims", dict(est_base, idempotency_key="empty-estimate",
+                                            estimate=[]))
+empt = out.get("claim_id")
+code, out = call("GET", f"/api/my/claims/{empt}?policy_no=MP-1006&reg_no=KA-03-LM-4321")
+check("a genuinely empty estimate still files and shows Rs 0 total",
+      out["claim"]["estimate_total_inr"] == 0)
+check("with no estimate lines the payout row stays hidden", out.get("payout_estimate_inr") is None,
+      out.get("payout_estimate_inr"))
+code, out = call("POST", "/api/claims", dict(est_base, idempotency_key="below-deductible",
+    estimate=[{"item": "Clips", "part_type": "plastic", "amount_inr": 500}]))
+small = out.get("claim_id")
+code, out = call("GET", f"/api/my/claims/{small}?policy_no=MP-1006&reg_no=KA-03-LM-4321")
+check("a real estimate that nets to Rs 0 shows Rs 0, not a hidden row",
+      out.get("payout_estimate_inr") == 0, out.get("payout_estimate_inr"))
+call("POST", "/api/admin/reset")
+
 print("== 12. Level 2: NCB advisory -> customer chooses to go ahead (R6 skipped) ==")
 call("POST", "/api/admin/reset")
 ncb = {
