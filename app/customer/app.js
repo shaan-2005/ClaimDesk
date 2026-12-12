@@ -371,11 +371,14 @@ function onFileIdentityInput() {
   $("file-rest").hidden = true;
   if (switchedPolicy) clearClaimDraft();
   const err = $("file-policy-error");
-  err.textContent = switchedPolicy
-    ? "Policy changed — the claim details below were for the other car. "
-      + "Click “Find my policy” to verify this one and start fresh."
-    : "Registration changed — click “Find my policy” to verify again before filing.";
-  err.hidden = false;
+  if (switchedPolicy) {
+    // The form below is already cleared and hidden, so box nothing extra.
+    err.textContent = "";
+    err.hidden = true;
+  } else {
+    err.textContent = "Registration changed — click “Find my policy” to verify again before filing.";
+    err.hidden = false;
+  }
 }
 
 function clearClaimDraft() {
