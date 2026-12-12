@@ -1,0 +1,179 @@
+"""End-to-end test of the Level 1 flow, talking to the backend exactly the way
+the customer app (port 3000) and the ops app (port 3001) do.
+
+Run while the backend is up:  python app/test_e2e.py
+"""
+import json
+import urllib.request
+
+BASE = "http://localhost:8000"
+PASS, FAIL = [], []
+
+
+def call(method, path, body=None):
+    data = json.dumps(body or {}).encode()
+    req = urllib.request.Request(BASE + path, method=method, data=data if method == "POST" else None,
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+
+
+def check(name, ok, extra=""):
+    (PASS if ok else FAIL).append(name)
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"   [{extra}]" if extra and not ok else ""))
+
+
+print("== 1. Reset to seed data ==")
+code, out = call("POST", "/api/admin/reset")
+check("reset returns ok", code == 200 and out.get("ok") is True)
+code, out = call("GET", "/api/claims?status=ALL")
+check("seed has 13 claims", len(out["claims"]) == 13, f"got {len(out['claims'])}")
+
+print("== 2. Customer: policy lookup with registration check ==")
+code, out = call("GET", "/api/policy-lookup?policy_no=MP-1001&reg_no=KA-01-AB-1234")
+check("correct policy + reg -> found", code == 200 and out["policy"]["holder_first_name"] == "Arjun")
+code, out = call("GET", "/api/policy-lookup?policy_no=MP-1001&reg_no=MH-12-CD-5678")
+check("wrong reg on correct policy -> rejected", code == 404)
+code, out = call("GET", "/api/policy-lookup?policy_no=MP-9999&reg_no=XX-00")
+check("unknown policy -> rejected", code == 404)
+# loose formatting of the registration must still match
+code, out = call("GET", "/api/policy-lookup?policy_no=mp-1001&reg_no=ka01ab1234")
+check("reg match ignores case/dashes", code == 200)
+
+print("== 3. Customer: file a claim (MP-1001, glass, estimate but no REPAIR_ESTIMATE doc) ==")
+claim = {
+    "policy_no": "MP-1001", "reg_no": "KA-01-AB-1234", "claim_type": "glass",
+    "incident_date": "2026-12-10", "garage_id": "G-01",
+    "description": "Stone cracked the windshield on the highway.",
+    "declarations": {"driver_had_valid_licence": True, "alcohol_involved": False,
+                     "commercial_use": False, "cause": "glass_damage"},
+    "documents_submitted": ["RC", "PHOTOS"],           # REPAIR_ESTIMATE missing on purpose
+    "estimate": [{"item": "Windshield", "part_type": "glass", "amount_inr": 11000},
+                 {"item": "Labour", "part_type": "labour", "amount_inr": 1500}],
+}
+code, out = call("POST", "/api/claims", claim)
+new_id = out.get("claim_id")
+check("claim filed", code == 200 and new_id, json.dumps(out)[:200])
+check("status is DOCS_PENDING (doc missing, like PC-2)", out.get("status") == "DOCS_PENDING")
+check("missing_documents lists REPAIR_ESTIMATE only", out.get("missing_documents") == ["REPAIR_ESTIMATE"])
+check("payout estimate still computed", out.get("estimated_payable_inr") == 11500)
+check("notifications ACK + DOCS_MISSING", out.get("notifications") == ["ACK", "DOCS_MISSING"])
+
+print("== 4. Wrong registration on filing is blocked too ==")
+bad = dict(claim, policy_no="MP-1002", reg_no="KA-01-AB-1234")
+code, out = call("POST", "/api/claims", bad)
+check("file with mismatched reg -> 400", code == 400)
+
+print("== 5. Ops: queue sees the new claim, filters and sorting work ==")
+code, out = call("GET", "/api/claims?status=ALL&sort=waiting")
+ids = [c["claim_id"] for c in out["claims"]]
+check("new claim in queue", new_id in ids)
+code, out = call("GET", "/api/claims?status=DOCS_PENDING")
+check("status filter finds it", new_id in [c["claim_id"] for c in out["claims"]])
+check("every row in DOCS_PENDING filter really is DOCS_PENDING",
+      all(c["status"] == "DOCS_PENDING" for c in out["claims"]))
+code, out = call("GET", "/api/claims?status=ALL&sort=waiting")
+open_claims = [c for c in out["claims"] if not c["closed"]]
+waits = [c["waiting_seconds"] for c in open_claims]
+check("waiting-longest sort is descending", waits == sorted(waits, reverse=True))
+check("closed claims sink below open ones",
+      [c["closed"] for c in out["claims"]] == sorted([c["closed"] for c in out["claims"]]))
+
+print("== 6. Ops: claim detail shows everything ==")
+code, out = call("GET", f"/api/claims/{new_id}")
+check("detail has policy, vehicle, docs, estimate, history, engine",
+      all(k in out for k in ("claim", "policy", "garage", "engine", "events")))
+check("engine explanation recorded", "R3" in out["engine"]["explanation"])
+check("audit trail has FILED + engine + notification events", len(out["events"]) >= 3)
+
+print("== 7. Ops: change status + add internal note ==")
+code, out = call("POST", f"/api/claims/{new_id}/status",
+                 {"status": "APPROVED", "approved_amount_inr": 11500,
+                  "note": "Verified with garage G-01, invoice matches."})
+check("status change ok", code == 200 and out.get("status") == "APPROVED")
+code, out = call("POST", f"/api/claims/{new_id}/notes", {"note": "Customer prefers cashless."})
+check("note added", code == 200)
+code, out = call("GET", f"/api/claims/{new_id}")
+statuses = [e["new_status"] for e in out["events"] if e["type"] == "STATUS_CHANGED"]
+check("audit trail recorded APPROVED", "APPROVED" in statuses)
+notes = [e for e in out["events"] if e["type"] == "NOTE_ADDED"]
+check("both notes in ops audit trail", len(notes) == 2)
+check("notes are internal visibility", all(e["visibility"] == "internal" for e in notes))
+code, out = call("POST", f"/api/claims/{new_id}/status", {"status": "APPROVED"})
+check("no-op status change is rejected", code == 400)
+
+print("== 8. Customer: sees the update, never the internal notes ==")
+code, out = call("GET", f"/api/my/claims/{new_id}?policy_no=MP-1001&reg_no=KA-01-AB-1234")
+check("customer sees new status APPROVED", out["claim"]["status"] == "APPROVED")
+check("customer wording is plain English", out["next_step"]["level"] == "info"
+      and "approved" in out["next_step"]["title"].lower())
+titles = [e["title"] for e in out["events"]]
+check("customer timeline has the status update", any("approved" in t.lower() for t in titles))
+check("internal notes NOT in customer timeline",
+      not any("note" in t.lower() or "cashless" in t.lower() or "invoice" in t.lower() for t in titles))
+check("customer cannot see another policy's claim",
+      call("GET", f"/api/my/claims/{new_id}?policy_no=MP-1002&reg_no=MH-12-CD-5678")[0] == 404)
+
+print("== 9. Customer can send a missing document; claim leaves DOCS_PENDING ==")
+# Fresh policy (MP-1006) so no duplicate flag interferes; small glass claim at a
+# network garage, so completing the documents should fast-track it (R7).
+claim2 = {
+    "policy_no": "MP-1006", "reg_no": "KA-03-LM-4321", "claim_type": "glass",
+    "incident_date": "2026-12-10", "garage_id": "G-01",
+    "description": "Stone chipped the windshield on the flyover.",
+    "declarations": {"driver_had_valid_licence": True, "alcohol_involved": False,
+                     "commercial_use": False, "cause": "glass_damage"},
+    "documents_submitted": ["RC", "REPAIR_ESTIMATE"],   # PHOTOS missing
+    "estimate": [{"item": "Windshield", "part_type": "glass", "amount_inr": 11000},
+                 {"item": "Labour", "part_type": "labour", "amount_inr": 1500}],
+}
+code, out = call("POST", "/api/claims", claim2)
+id2 = out.get("claim_id")
+check("filed as DOCS_PENDING with PHOTOS missing",
+      code == 200 and out.get("status") == "DOCS_PENDING" and out.get("missing_documents") == ["PHOTOS"])
+code, out = call("POST", f"/api/my/claims/{id2}/documents",
+                 {"policy_no": "MP-1006", "reg_no": "WRONG", "documents": ["PHOTOS"]})
+check("wrong registration cannot send docs", code == 404)
+code, out = call("POST", f"/api/my/claims/{id2}/documents",
+                 {"policy_no": "MP-1006", "reg_no": "KA-03-LM-4321", "documents": []})
+check("empty document list rejected", code == 400)
+code, out = call("POST", f"/api/my/claims/{id2}/documents",
+                 {"policy_no": "MP-1006", "reg_no": "KA-03-LM-4321", "documents": ["PHOTOS"]})
+check("PHOTOS accepted", code == 200)
+check("claim re-triaged to FAST_TRACK_APPROVED", out.get("claim", {}).get("status") == "FAST_TRACK_APPROVED")
+check("nothing missing any more", out.get("claim", {}).get("missing_documents") == [])
+titles = [e["title"] for e in out.get("events", [])]
+check("timeline records 'Documents received'", "Documents received" in titles)
+check("timeline records the approval update",
+      any("approved" in t.lower() for t in titles))
+code, out = call("GET", f"/api/my/claims/{id2}?policy_no=MP-1006&reg_no=KA-03-LM-4321")
+check("banner now says approved", out["claim"]["status"] == "FAST_TRACK_APPROVED"
+      and "approved" in out["next_step"]["title"].lower())
+code, out = call("GET", f"/api/claims/{id2}")
+ops_titles = [e["title"] for e in out["events"]]
+check("ops audit trail sees the customer's documents", "Documents received" in ops_titles)
+code, out = call("POST", f"/api/my/claims/{id2}/documents",
+                 {"policy_no": "MP-1006", "reg_no": "KA-03-LM-4321", "documents": ["FIR"]})
+check("cannot send docs once no longer DOCS_PENDING", code == 400)
+
+print("== 10. Persistence: data is in the file, survives restarts ==")
+import sqlite3
+con = sqlite3.connect(r"app/data/claimdesk.db")
+n = con.execute("SELECT COUNT(*) FROM claims WHERE claim_id = ?", (new_id,)).fetchone()[0]
+con.close()
+check("new claim is in claimdesk.db", n == 1)
+
+print("== 11. Reset puts everything back ==")
+call("POST", "/api/admin/reset")
+code, out = call("GET", "/api/claims?status=ALL")
+ids = [c["claim_id"] for c in out["claims"]]
+check("13 seed claims, new claim gone", len(ids) == 13 and new_id not in ids)
+check("CL-0111 is DOCS_PENDING with 1 reminder",
+      next(c for c in out["claims"] if c["claim_id"] == "CL-0111")["status"] == "DOCS_PENDING")
+
+print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
+if FAIL:
+    print("FAILED:", *FAIL, sep="\n  - ")

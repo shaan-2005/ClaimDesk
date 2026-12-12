@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClaimDesk — File &amp; track your car insurance claim</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="#" onclick="go('home');return false;">
+      ClaimDesk <span class="brand-tag">customer</span>
+    </a>
+    <nav>
+      <button class="navlink" onclick="go('track')">Track a claim</button>
+      <button class="btn btn-primary btn-sm" onclick="go('file')">File a claim</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- ============ HOME ============ -->
+  <section id="view-home" class="view">
+    <div class="hero">
+      <h1>Bad day with your car? Let's make the claim the easy part.</h1>
+      <p>File in a few minutes and follow every step here — no phone queues, no chasing.</p>
+    </div>
+    <div class="grid-2">
+      <div class="card action-card" onclick="go('file')">
+        <h2>File a new claim</h2>
+        <p>Accident, theft, flood or glass damage. We'll tell you straight away what happens next.</p>
+        <span class="link-arrow">Start a claim →</span>
+      </div>
+      <div class="card action-card" onclick="go('track')">
+        <h2>Track my claim</h2>
+        <p>See where your claim stands, and whether anything is needed from you.</p>
+        <span class="link-arrow">Find my claims →</span>
+      </div>
+    </div>
+    <p class="hint-center">You'll need your <strong>policy number</strong> and your car's <strong>registration number</strong>.</p>
+  </section>
+
+  <!-- ============ TRACK ============ -->
+  <section id="view-track" class="view" hidden>
+    <button class="backlink" onclick="go('home')">← Back</button>
+    <h1>Track my claim</h1>
+    <div class="card form-card">
+      <div class="field-row">
+        <label>Policy number
+          <input id="track-policy" placeholder="e.g. MP-1001" autocomplete="off">
+        </label>
+        <label>Vehicle registration
+          <input id="track-reg" placeholder="e.g. KA-01-AB-1234" autocomplete="off">
+        </label>
+      </div>
+      <div id="track-error" class="error" hidden></div>
+      <button class="btn btn-primary" onclick="findClaims()">Find my claims</button>
+    </div>
+    <div id="track-results"></div>
+  </section>
+
+  <!-- ============ CLAIM DETAIL ============ -->
+  <section id="view-claim" class="view" hidden>
+    <button class="backlink" onclick="go('track')">← All my claims</button>
+    <div id="claim-header"></div>
+    <div id="next-step"></div>          <!-- the FIRST thing: what to do next -->
+    <h2 class="section-title">What's happened so far</h2>
+    <div class="card"><div id="timeline"></div></div>
+    <h2 class="section-title">Claim details</h2>
+    <div id="claim-details"></div>
+  </section>
+
+  <!-- ============ FILE A CLAIM ============ -->
+  <section id="view-file" class="view" hidden>
+    <button class="backlink" onclick="go('home')">← Back</button>
+    <h1>File a claim</h1>
+
+    <!-- Section 1: policy lookup -->
+    <div class="card form-card">
+      <h2 class="num" data-n="1">Your policy</h2>
+      <p class="muted">We check your registration against the policy, so the claim goes to the right car.</p>
+      <div class="field-row">
+        <label>Policy number
+          <input id="file-policy" placeholder="e.g. MP-1001" autocomplete="off">
+        </label>
+        <label>Vehicle registration
+          <input id="file-reg" placeholder="e.g. KA-01-AB-1234" autocomplete="off">
+        </label>
+      </div>
+      <div id="file-policy-error" class="error" hidden></div>
+      <button class="btn btn-primary" onclick="lookupPolicy()">Find my policy</button>
+      <div id="file-policy-card"></div>
+    </div>
+
+    <!-- Sections 2-4 -->
+    <div id="file-rest" hidden>
+      <div class="card form-card">
+        <h2 class="num" data-n="2">What happened</h2>
+        <div class="field-row">
+          <label>Claim type
+            <select id="f-type"></select>
+          </label>
+          <label>Date of incident
+            <input type="date" id="f-incident">
+          </label>
+        </div>
+        <label>Describe what happened
+          <textarea id="f-desc" rows="3" placeholder="In your own words — where, when, what got damaged."></textarea>
+        </label>
+        <fieldset class="decl">
+          <legend>A few quick questions</legend>
+          <label class="check"><input type="checkbox" id="f-licence" checked> The driver had a valid driving licence</label>
+          <label class="check"><input type="checkbox" id="f-alcohol"> Alcohol or drugs were involved</label>
+          <label class="check"><input type="checkbox" id="f-commercial"> The car was being used commercially (e.g. as a taxi)</label>
+          <label style="margin-top:10px">What caused the damage?
+            <select id="f-cause"></select>
+          </label>
+        </fieldset>
+      </div>
+
+      <div class="card form-card">
+        <h2 class="num" data-n="3">Garage &amp; documents</h2>
+        <label>Where is the car being repaired?
+          <select id="f-garage"></select>
+        </label>
+        <p class="muted" id="garage-note"></p>
+        <p class="muted">Tick what you have right now. Missing something? You can still file — send it later from the tracking page.</p>
+        <div id="f-docs" class="doc-grid"></div>
+      </div>
+
+      <div class="card form-card">
+        <h2 class="num" data-n="4">Repair estimate</h2>
+        <p class="muted">The garage's rough cost, line by line. Don't have it yet? Leave this empty and file anyway.</p>
+        <table class="lines-table">
+          <thead><tr><th>Item</th><th>Part type</th><th>Amount (₹)</th><th></th></tr></thead>
+          <tbody id="f-lines"></tbody>
+        </table>
+        <button class="btn btn-ghost btn-sm" onclick="addLine()">+ Add a line</button>
+        <div class="total-row">Repair estimate total: <strong id="f-total">₹0</strong></div>
+      </div>
+
+      <div id="file-error" class="error" hidden></div>
+      <button class="btn btn-primary btn-lg" onclick="submitClaim()">Submit my claim</button>
+    </div>
+
+    <!-- Success -->
+    <div id="file-success" hidden></div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">ClaimDesk demo · synthetic SureDrive data · this app on :3000 · shared backend on :8000</div>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

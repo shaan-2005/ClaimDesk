@@ -1,0 +1,13 @@
+# Python runtime
+__pycache__/
+*.py[cod]
+
+# Runtime SQLite database (created + seeded automatically on first run)
+app/data/*.db
+app/data/*.db-journal
+app/data/*.db-wal
+app/data/*.db-shm
+
+# OS junk
+Thumbs.db
+.DS_Store

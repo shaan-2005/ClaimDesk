@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClaimDesk Ops — Claims queue</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wide topbar-inner">
+    <a class="brand" href="#" onclick="show('queue');return false;">
+      ClaimDesk <span class="brand-tag">ops</span>
+    </a>
+    <div class="top-actions">
+      <span id="clock" class="muted"></span>
+      <button class="btn btn-ghost btn-sm" onclick="loadQueue()">↻ Refresh</button>
+      <button class="btn btn-danger btn-sm" onclick="resetSeed()">Reset seed data</button>
+    </div>
+  </div>
+</header>
+
+<main class="wide">
+
+  <!-- ============ QUEUE ============ -->
+  <section id="view-queue" class="view">
+    <h1>Claims queue</h1>
+    <p class="muted">Sorted by who has waited longest in their current status. Closed claims sit at the bottom.</p>
+    <div class="filterbar">
+      <label>Status
+        <select id="flt-status" onchange="loadQueue()">
+          <option value="ALL">All statuses</option>
+        </select>
+      </label>
+      <label>Sort
+        <select id="flt-sort" onchange="loadQueue()">
+          <option value="waiting">Waiting longest</option>
+          <option value="newest">Newest first</option>
+        </select>
+      </label>
+      <label class="grow">Search
+        <input id="flt-q" placeholder="Claim ID, policy, holder, registration…"
+               onkeydown="if(event.key==='Enter')loadQueue()">
+      </label>
+      <button class="btn btn-primary btn-sm" onclick="loadQueue()">Search</button>
+    </div>
+    <div id="queue-count" class="muted" style="margin:12px 2px"></div>
+    <div class="table-wrap card">
+      <table class="queue">
+        <thead>
+          <tr>
+            <th>Claim</th><th>Policy / holder</th><th>Vehicle</th><th>Type</th>
+            <th>Status</th><th>Waiting</th><th>Filed</th><th class="num">Repair total</th>
+          </tr>
+        </thead>
+        <tbody id="queue-body"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ============ DETAIL ============ -->
+  <section id="view-detail" class="view" hidden>
+    <button class="backlink" onclick="show('queue');loadQueue()">← Back to queue</button>
+    <div id="d-header"></div>
+
+    <div class="d-grid">
+      <div class="d-main">
+        <div class="card">
+          <h2 class="label">Act on this claim</h2>
+          <div class="action-row">
+            <label>Set status
+              <select id="d-status"></select>
+            </label>
+            <label>Approved amount ₹ <span class="muted">(optional)</span>
+              <input id="d-amount" type="number" min="0" step="1" inputmode="numeric"
+                     placeholder="e.g. 9000">
+            </label>
+          </div>
+          <label>Internal note <span class="muted">(never shown to the customer)</span>
+            <textarea id="d-note" rows="2" placeholder="What you checked, what the customer said on the phone…"></textarea>
+          </label>
+          <div class="action-btns">
+            <button class="btn btn-primary" onclick="saveStatus(true)">Save status</button>
+            <button class="btn btn-ghost" onclick="saveNote()">Add note only</button>
+          </div>
+          <div id="d-action-msg" class="ok-msg" hidden></div>
+        </div>
+
+        <div class="card">
+          <h2 class="label">Estimate</h2>
+          <table class="lines-table" id="d-lines"></table>
+        </div>
+
+        <div class="card">
+          <h2 class="label">History &amp; audit trail</h2>
+          <p class="muted">Every change is recorded. “Internal” rows are ops-only and invisible to the customer.</p>
+          <ul class="timeline" id="d-history"></ul>
+        </div>
+      </div>
+
+      <div class="d-side">
+        <div class="card">
+          <h2 class="label">Policy &amp; vehicle</h2>
+          <div id="d-policy"></div>
+        </div>
+        <div class="card">
+          <h2 class="label">Incident &amp; declarations</h2>
+          <div id="d-incident"></div>
+        </div>
+        <div class="card">
+          <h2 class="label">Documents</h2>
+          <div id="d-docs"></div>
+        </div>
+        <div class="card">
+          <h2 class="label">Engine decision</h2>
+          <p class="muted">What the triage engine decided and why.</p>
+          <div id="d-engine"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
