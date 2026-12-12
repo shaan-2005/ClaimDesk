@@ -75,7 +75,7 @@ STATUS_INFO = {
     "DOCS_PENDING": {"label": "Waiting for documents", "customer_plain": "Waiting for documents"},
     "MANUAL_REVIEW": {"label": "Under review", "customer_plain": "Under review"},
     "SENIOR_REVIEW": {"label": "Senior team review", "customer_plain": "With our senior team"},
-    "CUSTOMER_CONFIRMATION_PENDING": {"label": "Your confirmation needed", "customer_plain": "Your confirmation needed"},
+    "CUSTOMER_CONFIRMATION_PENDING": {"label": "Customer decision needed", "customer_plain": "Your confirmation needed"},
     "FAST_TRACK_APPROVED": {"label": "Approved (fast track)", "customer_plain": "Approved"},
     "APPROVED": {"label": "Approved", "customer_plain": "Approved"},
     "SETTLED": {"label": "Settled", "customer_plain": "Settled"},
