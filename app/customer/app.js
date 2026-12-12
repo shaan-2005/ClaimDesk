@@ -576,6 +576,7 @@ const chat = {
   busy: false,
   log: [],             // tool calls for the activity log
   configured: null,
+  greeted: false,      // only show the intro bubble once per conversation
 };
 
 function chatSessionId() {
@@ -591,7 +592,8 @@ function toggleChat() {
   panel.hidden = !panel.hidden;
   if (!panel.hidden) {
     $("chat-input").focus();
-    if (!chat.messages.length) {
+    if (!chat.greeted) {
+      chat.greeted = true;
       addChat("assistant",
         "Hi! I can help you file a car insurance claim. To start, what's your policy number " +
         "and vehicle registration? For example MP-1006 and KA-03-LM-4321.");

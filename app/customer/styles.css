@@ -18,6 +18,9 @@
   --radius: 10px;
 }
 * { box-sizing: border-box; }
+/* The `hidden` attribute must always win, even over a rule that sets
+   display (e.g. .chat-panel { display:flex }), or closing a panel silently fails. */
+[hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--ink);
