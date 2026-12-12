@@ -569,6 +569,155 @@ function fileAnother() {
   window.scrollTo(0, 0);
 }
 
+/* ---------- Level 3: filing assistant ---------- */
+const chat = {
+  sessionId: null,
+  messages: [],        // {role, content} actually sent to the model
+  busy: false,
+  log: [],             // tool calls for the activity log
+  configured: null,
+};
+
+function chatSessionId() {
+  if (!chat.sessionId) {
+    chat.sessionId = "cust-" + Date.now().toString(36) + "-" +
+      Math.random().toString(36).slice(2, 8);
+  }
+  return chat.sessionId;
+}
+
+function toggleChat() {
+  const panel = $("chat-panel");
+  panel.hidden = !panel.hidden;
+  if (!panel.hidden) {
+    $("chat-input").focus();
+    if (!chat.messages.length) {
+      addChat("assistant",
+        "Hi! I can help you file a car insurance claim. To start, what's your policy number " +
+        "and vehicle registration? For example MP-1006 and KA-03-LM-4321.");
+    }
+  }
+}
+
+function toggleToolLog() {
+  const list = $("chat-tools");
+  list.hidden = !list.hidden;
+}
+
+function addChat(role, text) {
+  const log = $("chat-log");
+  const el = document.createElement("div");
+  el.className = "chat-msg " + role;
+  el.textContent = text;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+
+function setChatNote(text) {
+  $("chat-note").textContent = text || "";
+}
+
+function chatKey(e) {
+  // Enter sends; Shift+Enter adds a newline.
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendChat(e);
+  }
+}
+
+function renderToolLog() {
+  $("chat-toolcount").textContent = String(chat.log.length);
+  $("chat-toolwrap").hidden = chat.log.length === 0;
+  const box = $("chat-tools");
+  box.innerHTML = chat.log.map((t) => {
+    const okClass = t.ok ? "tool-ok" : "tool-fail";
+    const mark = t.ok ? "ok" : "failed";
+    return `<div class="chat-tool">
+      <span class="tool-name">${esc(t.name)}</span>
+      <span class="${okClass}"> · ${mark}</span>
+      <pre>in: ${esc(JSON.stringify(t.arguments))}
+out: ${esc(t.summary)}</pre>
+    </div>`;
+  }).join("");
+}
+
+function toolSummary(name, result) {
+  if (!result || typeof result !== "object") return String(result);
+  if (result.ok === false) return result.error || "error";
+  if (name === "get_policy" && result.policy) {
+    const p = result.policy;
+    return `${p.policy_no} · ${p.make_model} · ${p.reg_no}`;
+  }
+  if (name === "list_garages") return `${(result.garages || []).length} garages`;
+  if (name === "get_required_documents") {
+    return (result.documents || []).map((d) => d.label).join(", ") || "none";
+  }
+  if (name === "file_claim") {
+    return `filed ${result.claim_id || ""} · ${result.status || ""}`.trim();
+  }
+  if (name === "get_claim_status") {
+    if (result.claims) return `${result.claims.length} claim(s)`;
+    return `${result.claim_id || ""} · ${result.status || ""}`.trim();
+  }
+  return "ok";
+}
+
+async function sendChat(event) {
+  if (event) event.preventDefault();
+  if (chat.busy) return;
+  const input = $("chat-input");
+  const text = input.value.trim();
+  if (!text) return;
+
+  input.value = "";
+  setChatNote("");
+  addChat("user", text);
+  chat.messages.push({ role: "user", content: text });
+
+  chat.busy = true;
+  $("chat-send").disabled = true;
+  const pending = addChat("pending", "Checking…");
+
+  try {
+    const out = await api("/api/assistant/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: chatSessionId(), messages: chat.messages }),
+    });
+    pending.remove();
+    const reply = (out.reply || "").trim() || "Sorry, I couldn't answer that. Please try again.";
+    addChat("assistant", reply);
+    chat.messages.push({ role: "assistant", content: reply });
+
+    if (Array.isArray(out.tool_log) && out.tool_log.length) {
+      for (const t of out.tool_log) {
+        chat.log.push({ name: t.name, arguments: t.arguments || {}, ok: !!t.ok,
+                        summary: toolSummary(t.name, t.result) });
+      }
+      renderToolLog();
+    }
+    if (out.stopped === "tool_limit") {
+      setChatNote("This answer needed too many steps. For anything complex, the claims team can help.");
+    }
+  } catch (err) {
+    pending.remove();
+    const msg = err.message || "The assistant is unavailable.";
+    if (/CLAIMDESK_LLM|API_KEY|restart the app|not set|configured/i.test(msg)) {
+      addChat("system", "The assistant isn't set up yet. Use “File a claim” or the tracking page meanwhile.");
+    } else {
+      addChat("system", "Sorry — I couldn't reach the assistant. Please try again.");
+    }
+    setChatNote(msg);
+    // Drop the un-answered user turn so a retry doesn't duplicate it.
+    chat.messages.pop();
+  } finally {
+    chat.busy = false;
+    $("chat-send").disabled = false;
+    input.focus();
+  }
+}
+
 /* ---------- boot ---------- */
 document.addEventListener("DOMContentLoaded", () => {
   loadMeta().catch(() => {});

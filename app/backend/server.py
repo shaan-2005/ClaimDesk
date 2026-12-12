@@ -15,6 +15,7 @@ from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import assistant
 import db
 import rules
 
@@ -85,6 +86,9 @@ class Handler(BaseHTTPRequestHandler):
             path = parsed.path.rstrip("/") or "/"
             if path == "/api/meta":
                 self.route_meta()
+            elif path == "/api/assistant/status":
+                self._send(200, {"configured": assistant.is_configured(),
+                                 "model": assistant.DEFAULT_MODEL})
             elif path == "/api/policy-lookup":
                 self.route_policy_lookup(params)
             elif path == "/api/my/claims":
@@ -107,6 +111,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/admin/reset":
                 db.reset_db()
                 self._send(200, {"ok": True, "reset_to": "seed_claims.json"})
+            elif path == "/api/assistant/chat":
+                self.route_assistant_chat(body)
             elif path == "/api/claims":
                 self.route_file_claim(body)
             elif path == "/api/admin/run-sla":
@@ -379,6 +385,25 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             dbx.close()
         self._send(200, payload)
+
+    # --- Level 3: filing assistant ---------------------------------------------
+    def route_assistant_chat(self, body):
+        """Proxy one assistant turn. The browser never sees the API key; the
+        agent can only act through the five tools in assistant.py."""
+        messages = body.get("messages")
+        if not isinstance(messages, list) or not messages:
+            self._send(400, {"error": "messages must be a non-empty list"})
+            return
+        session_id = str(body.get("session_id") or "anonymous")
+        try:
+            result = assistant.run_chat(messages, session_id=session_id)
+        except assistant.NotConfigured as exc:
+            self._send(503, {"error": str(exc), "configured": False})
+            return
+        except assistant.AssistantError as exc:
+            self._send(502, {"error": str(exc)})
+            return
+        self._send(200, result)
 
     # --- contract endpoint (also used by the customer app) ----------------------
     def route_file_claim(self, body):

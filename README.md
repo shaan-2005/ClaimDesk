@@ -137,12 +137,62 @@ Use any policy + registration pair from `2-student-kit/data/policies.json` in th
 
 ## Level 3 option chosen
 
-Not built. Level 3 was not started (the brief requires the PO's go-ahead after Levels 1 and 2).
+**3A — a chat assistant in the customer app that helps file a claim.**
+
+A floating **“Ask ClaimDesk”** panel in the customer app runs a tool-calling agent
+(OpenAI-compatible API, model `vultr/glm-5.3`). The agent can only act through five
+tools, each of which calls the existing public API — it never touches SQLite:
+
+| Tool | What it does |
+|---|---|
+| `get_policy` | Verify policy number + registration; returns policy and car details |
+| `list_garages` | Garages with the network / cashless flag |
+| `get_required_documents` | Required documents for a claim type, with friendly labels |
+| `file_claim` | File the claim — **only** with `customer_confirmed=true` |
+| `get_claim_status` | List claims, or one claim's customer-safe status |
+
+Guardrails enforced in code, not just the prompt:
+- Verifies the policy before anything else; refuses to invent policy data.
+- Never guesses licence, alcohol, commercial use, cause, date, garage or amounts —
+  `file_claim` rejects missing values instead of filling them in.
+- Shows a summary and files only after the customer says **yes**; the API refuses a
+  filing whose `customer_confirmed` is not literally `true`.
+- Never calculates, approves or rejects money — it quotes only numbers returned by a tool.
+- Rejections are never shown before ops confirms: a claim in `REJECT_RECOMMENDED`
+  is described as “under review”, and replies that say “rejected” are rewritten.
+- Caps the tool steps per message (default 6, configurable) so one turn can't loop.
+- **Every tool call is shown** in the panel's expandable “Activity log”.
+
+### Setup
+
+The key is read from the environment (never sent to the browser):
+
+```powershell
+$env:CLAIMDESK_LLM_API_KEY = "<your key>"   # or OPENAI_API_KEY / LLM_API_KEY
+cd app
+python start.py
+```
+
+| Env var | Default |
+|---|---|
+| `CLAIMDESK_LLM_API_KEY` | *(required — aliases `OPENAI_API_KEY`, `LLM_API_KEY`)* |
+| `CLAIMDESK_LLM_BASE_URL` | `https://lpu-hack.ackodev.com/openai` |
+| `CLAIMDESK_LLM_MODEL` | `vultr/glm-5.3` |
+| `CLAIMDESK_ASSISTANT_MAX_TOOL_CALLS` | `6` |
+
+Without a key the assistant shows a friendly “not set up yet” message; the normal
+filing/tracking flows keep working.
+
+### Assistant endpoints
+
+**POST /api/assistant/chat** — one agent turn. Body: `{"session_id", "messages":[{"role","content"}, …]}`. Response: `{"reply", "tool_log":[{name, arguments, ok, result}], "tool_calls", "stopped"?}`.
+
+**GET /api/assistant/status** — `{"configured": bool, "model"}` for the UI.
 
 ## What's done, what isn't
 
 - [x] **Level 1** — customer app :3000 (file with policy+registration lookup, document checklist, estimate lines; track with a next-step banner first and a plain-words timeline; send missing documents), ops app :3001 (queue with status filter and waiting-longest sort, claim detail with policy/vehicle/documents/estimate/history, status changes and internal notes, full audit trail), one backend :8000, one SQLite database. Data survives restarts; reset restores the seed. Run in 2 commands.
 - [x] **Level 2** — document check (B1), payout estimate (depreciation M-4 incl. age-based metal, zero-dep M-5, deductible M-3, IDV cap, theft, exact half-up rounding, full per-line breakdown), flags (B2), triage R1–R8 first-match-wins with the rule id and reason shown in ops, notifications to an outbox (B4, rejections never auto-messaged), SLA job S1–S3 (B5) that is idempotent for the same `now`, API contract (Part C). Customer PC7 flow: on an NCB advisory the customer can **go ahead** (normal triage continues, R6 skipped) or **withdraw**; ops has an explicit **Confirm rejection** action so no rejection reaches the customer unconfirmed. `python3 check_practice.py http://localhost:8000` → **7/7 claims match**; run-sla returns 3 actions on seed data (REMINDER CL-0111, AUTO_CLOSE CL-0113, SLA_BREACH CL-0115).
-- [ ] **Level 3** — not built.
+- [x] **Level 3** — filing assistant in the customer app (`3A`): tool-calling agent over the public API, policy verified first, one question at a time, summary + explicit yes before filing, no guessed fields, no money maths, unconfirmed rejections never shown, tool-step cap, and a visible tool-call log. Key read from the environment. `python test_assistant.py` → **25/25** offline checks (no LLM needed).
 
-Also in the repo: `app/test_e2e.py` — 105 end-to-end API checks covering the full file → ops → customer loop, the missing-documents loop, estimate-line validation (no silently dropped amounts, ₹0 totals shown), persistence and reset, plus the Level 2 NCB continue/withdraw, rejection confirmation, outbox, SLA idempotency and `status_updated_at` rules. `app/test_rules.py` — 26 pure unit tests for the engine's limit cases (strict "more than", inclusive "within"/"at least", full-month car age, half-up rounding, zero-dep limit, first-match-wins).
+Also in the repo: `app/test_e2e.py` — 105 end-to-end API checks covering the full file → ops → customer loop, the missing-documents loop, estimate-line validation (no silently dropped amounts, ₹0 totals shown), persistence and reset, plus the Level 2 NCB continue/withdraw, rejection confirmation, outbox, SLA idempotency and `status_updated_at` rules. `app/test_rules.py` — 26 pure unit tests for the engine's limit cases (strict "more than", inclusive "within"/"at least", full-month car age, half-up rounding, zero-dep limit, first-match-wins). `app/test_assistant.py` — 25 offline tests for the Level 3 assistant's five tools, confirmation guard, customer-safe payload and rejection-wording guard (does not call the model).

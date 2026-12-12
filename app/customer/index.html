@@ -150,6 +150,34 @@
   </section>
 </main>
 
+<!-- ============ Level 3: filing assistant ============ -->
+<button id="chat-launcher" class="chat-launcher" onclick="toggleChat()" aria-label="Open the claims assistant">
+  <span class="chat-launcher-dot"></span> Ask ClaimDesk
+</button>
+
+<div id="chat-panel" class="chat-panel" hidden>
+  <div class="chat-head">
+    <div>
+      <strong>Claims assistant</strong>
+      <span class="muted chat-sub">Helps you file · verifies your policy first</span>
+    </div>
+    <button class="chat-close" onclick="toggleChat()" aria-label="Close">×</button>
+  </div>
+  <div id="chat-log" class="chat-log" aria-live="polite"></div>
+  <div id="chat-toolwrap" class="chat-tools" hidden>
+    <button class="chat-tools-toggle" onclick="toggleToolLog()">
+      Activity log <span id="chat-toolcount">0</span>
+    </button>
+    <div id="chat-tools" class="chat-tool-list" hidden></div>
+  </div>
+  <form id="chat-form" class="chat-form" onsubmit="sendChat(event)">
+    <textarea id="chat-input" rows="1" placeholder="e.g. I need to file a glass claim for MP-1006"
+      onkeydown="chatKey(event)"></textarea>
+    <button class="btn btn-primary btn-sm" id="chat-send" type="submit">Send</button>
+  </form>
+  <p id="chat-note" class="chat-note muted"></p>
+</div>
+
 <script src="app.js"></script>
 </body>
 </html>
