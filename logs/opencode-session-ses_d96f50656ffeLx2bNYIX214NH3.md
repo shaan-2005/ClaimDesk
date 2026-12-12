@@ -5,8 +5,8 @@
 - **Directory:** `C:/Users/chand/Downloads/ClaimDesk`
 - **Model:** `vultr/deepseek-v4.1-flash-1017` (provider `bifrost`)
 - **Created:** 2026-12-12 12:27:36
-- **Exported:** 2026-12-12 17:20:56
-- **Messages:** 642 · **Parts:** 1254
+- **Exported:** 2026-12-12 17:22:01
+- **Messages:** 653 · **Parts:** 1283
 
 > This is the complete, unedited transcript as stored by OpenCode (user turns, assistant text, reasoning and tool calls/results). The canonical machine-readable copy is the matching `.jsonl` file.
 
@@ -50656,7 +50656,7 @@ Rerun. The jsonl already written; overwrite.
 Let me rerun and check sizes.
 ```
 
-**Tool call: `shell`** (running)
+**Tool call: `shell`** (completed)
 
 ```text
 input:
@@ -50664,6 +50664,634 @@ input:
   "command": "$env:PYTHONIOENCODING='utf-8'; python tools\\export_opencode_session.py 2>&1; \"--- sizes ---\"; Get-ChildItem logs | Select-Object Name,@{n='MB';e={[math]::Round($_.Length/1MB,2)}} | Format-Table -AutoSize",
   "workdir": "C:\\Users\\chand\\Downloads\\ClaimDesk",
   "timeout": 120000
+}
+
+output:
+session : ses_d96f50656ffeLx2bNYIX214NH3  (ClaimDesk level 1 claim flow)
+messages: 642  parts: 1254
+wrote   : C:\Users\chand\Downloads\ClaimDesk\logs\opencode-session-ses_d96f50656ffeLx2bNYIX214NH3.jsonl
+wrote   : C:\Users\chand\Downloads\ClaimDesk\logs\opencode-session-ses_d96f50656ffeLx2bNYIX214NH3.md
+--- sizes ---
+
+Name                                                    MB
+----                                                    --
+opencode-session-ses_d96f50656ffeLx2bNYIX214NH3.jsonl 6.33
+opencode-session-ses_d96f50656ffeLx2bNYIX214NH3.md    4.17
+
+
+
+
+status: completed
+```
+
+---
+
+## [6108] ASSISTANT · 2026-12-12 17:20:56
+
+**Reasoning**
+
+```text
+Good. Now:
+- logs/README.md explaining.
+- logs/test-results.txt with real outputs.
+- logs/assistant-live-demo.md with the live conversation transcript.
+
+First, let me create logs/README.md.
+
+Then capture test outputs. I'll run the four test commands and tee to logs/test-results.txt. Use PowerShell to capture combined output. But check_practice may exit code 1 (because run-sla? earlier exit code 1). That's fine. I'll capture.
+
+Note the DB will be modified by tests; reset at end.
+
+Let me write logs/README.md first.
+```
+
+```markdown
+Now add the logs index and capture real test output into the logs.
+
+```
+
+**Tool call: `write`** (completed)
+
+````text
+input:
+{
+  "path": "C:\\Users\\chand\\Downloads\\ClaimDesk\\logs\\README.md",
+  "content": "# Submission logs\n\nThis folder holds the evidence the buildathon asks for.\n\n## AI session logs (OpenCode)\n\n- `opencode-session-ses_d96f50656ffeLx2bNYIX214NH3.jsonl` — the **complete, unedited**\n  session as stored by OpenCode: every message and every part (user turns, assistant\n  text, reasoning, tool calls and tool results), one JSON object per line.\n- `opencode-session-ses_d96f50656ffeLx2bNYIX214NH3.md` — a readable rendering of the\n  same session (same content; the `.jsonl` is the canonical export).\n\nTo refresh the export before submitting (run from the repo root):\n\n```powershell\npython tools/export_opencode_session.py            # $OPENCODE_SESSION_ID, or the latest session for this repo\npython tools/export_opencode_session.py --list     # see available sessions\n```\n\nThe exporter only reads OpenCode's local store; it never edits the session.\n\n## Test evidence\n\n- `test-results.txt` — captured output of the four suites (rules, end-to-end, the\n  judges' contract checker, and the Level 3 assistant's offline tool tests).\n- `assistant-live-demo.md` — a real live conversation through `/api/assistant/chat`\n  with the configured model, showing the tool log and the resulting claim.\n\n## Notes\n\n- The session log is large (several MB) because it includes full tool outputs\n  (file reads, browser checks, test runs) — that is the point: it is unedited.\n- No API key is present in these files. The key is read from the environment at\n  runtime and was never printed or committed.\n"
+}
+
+output:
+Created file successfully: logs/README.md
+
+status: completed
+````
+
+---
+
+## [6120] ASSISTANT · 2026-12-12 17:21:00
+
+**Reasoning**
+
+````text
+Now capture test outputs. I'll run a PowerShell block that writes a header and each command's output to logs/test-results.txt. Need server running (it is, with key). check_practice expects server. test_e2e resets DB. test_assistant resets.
+
+Commands:
+- python test_rules.py
+- python test_e2e.py
+- python ..\2-student-kit\check_practice.py http://127.0.0.1:8000
+- python test_assistant.py
+
+Run from app dir. Output to ..\logs\test-results.txt.
+
+Also include git commit hash, Python version, date.
+
+Use Tee-Object or redirect. PowerShell:
+```
+$log = "C:\...\logs\test-results.txt"
+"ClaimDesk test evidence" | Out-File -Encoding utf8 $log
+... 
+python test_rules.py *>&1 | Tee-Object -FilePath $log -Append
+```
+But Tee-Object with *>&1 captures. Simpler: `python test_rules.py 2>&1 | Out-File -Append -Encoding utf8 $log`.
+
+Note check_practice may output and exit 1; that's okay.
+
+Let me do it. After tests, reset DB.
+
+Also, running test_e2e will print 105 PASS lines; that's long but fine for a log (~200 lines).
+
+Let me run.
+````
+
+```markdown
+Now capture the real test evidence into the log.
+
+```
+
+**Tool call: `shell`** (completed)
+
+```text
+input:
+{
+  "command": "$log = \"C:\\Users\\chand\\Downloads\\ClaimDesk\\logs\\test-results.txt\"\n\"ClaimDesk — test evidence\" | Out-File -Encoding utf8 $log\n\"Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')\" | Out-File -Append -Encoding utf8 $log\n\"Python: $(python --version 2>&1)\" | Out-File -Append -Encoding utf8 $log\n\"Commit: $(git -C .. rev-parse HEAD) ($(git -C .. log -1 --pretty=%s))\" | Out-File -Append -Encoding utf8 $log\n\"\" | Out-File -Append -Encoding utf8 $log\n\n\"===== 1. test_rules.py (26 engine unit tests) =====\" | Out-File -Append -Encoding utf8 $log\npython test_rules.py 2>&1 | Out-File -Append -Encoding utf8 $log\n\"\" | Out-File -Append -Encoding utf8 $log\n\n\"===== 2. test_e2e.py (end-to-end API) =====\" | Out-File -Append -Encoding utf8 $log\npython test_e2e.py 2>&1 | Out-File -Append -Encoding utf8 $log\n\"\" | Out-File -Append -Encoding utf8 $log\n\n\"===== 3. check_practice.py (judges' contract, 7 practice claims) =====\" | Out-File -Append -Encoding utf8 $log\npython ..\\2-student-kit\\check_practice.py http://127.0.0.1:8000 2>&1 | Out-File -Append -Encoding utf8 $log\n\"\" | Out-File -Append -Encoding utf8 $log\n\n\"===== 4. test_assistant.py (Level 3 tools + guardrails) =====\" | Out-File -Append -Encoding utf8 $log\npython test_assistant.py 2>&1 | Out-File -Append -Encoding utf8 $log\n\"\" | Out-File -Append -Encoding utf8 $log\n\npython -c \"import urllib.request; urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/api/admin/reset',data=b'{}',headers={'Content-Type':'application/json'})).read()\"\n\"DB reset to seed after tests.\" | Out-File -Append -Encoding utf8 $log\n\"done\"; (Get-Content $log | Select-String -Pattern 'passed|PRACTICE|OK|FAIL|Error').Line",
+  "workdir": "C:\\Users\\chand\\Downloads\\ClaimDesk\\app",
+  "timeout": 180000
+}
+
+output:
+done
+python : test_R1_policy_inactive (__main__.TestFlagsAndTriage.test_R1_policy_inactive) ... ok
+    + CategoryInfo          : NotSpecified: (test_R1_policy_...nactive) ... ok:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+test_R2_exclusion (__main__.TestFlagsAndTriage.test_R2_exclusion) ... ok
+(__main__.TestFlagsAndTriage.test_R3_missing_documents_wins_before_payout_rules) ... ok
+(__main__.TestFlagsAndTriage.test_R4_high_value_is_strictly_more_than_100000) ... ok
+(__main__.TestFlagsAndTriage.test_R4_total_loss_is_strictly_more_than_75pct) ... ok
+test_R5_early_claim_manual_review (__main__.TestFlagsAndTriage.test_R5_early_claim_manual_review) ... ok
+(__main__.TestFlagsAndTriage.test_R6_can_be_skipped_after_customer_continues) ... ok
+test_R6_is_strictly_less_than_ncb (__main__.TestFlagsAndTriage.test_R6_is_strictly_less_than_ncb) ... ok
+test_R7_limit_is_inclusive_at_25000 (__main__.TestFlagsAndTriage.test_R7_limit_is_inclusive_at_25000) ... ok
+test_R7_requires_network_garage (__main__.TestFlagsAndTriage.test_R7_requires_network_garage) ... ok
+ok
+(__main__.TestFlagsAndTriage.test_early_claim_boundary_is_strictly_under_15_days) ... ok
+test_first_matching_rule_wins (__main__.TestFlagsAndTriage.test_first_matching_rule_wins) ... ok
+test_late_intimation_is_more_than_7_days (__main__.TestFlagsAndTriage.test_late_intimation_is_more_than_7_days) ... ok
+(__main__.TestFlagsAndTriage.test_rejected_and_auto_closed_do_not_count_as_duplicates) ... ok
+test_basic_depreciation_and_deductible (__main__.TestPayout.test_basic_depreciation_and_deductible) ... ok
+test_half_rupee_rounds_up (__main__.TestPayout.test_half_rupee_rounds_up) ... ok
+test_ncb_stake_rounds_half_up (__main__.TestPayout.test_ncb_stake_rounds_half_up) ... ok
+test_payout_cannot_go_below_zero (__main__.TestPayout.test_payout_cannot_go_below_zero) ... ok
+test_payout_is_capped_at_idv (__main__.TestPayout.test_payout_is_capped_at_idv) ... ok
+test_theft_is_idv_minus_deductible (__main__.TestPayout.test_theft_is_idv_minus_deductible) ... ok
+test_zero_dep_applies_to_first_two_approved (__main__.TestPayout.test_zero_dep_applies_to_first_two_approved) ... ok
+test_zero_dep_exhausted_after_two_approved (__main__.TestPayout.test_zero_dep_exhausted_after_two_approved) ... ok
+test_car_age_needs_full_months (__main__.TestRoundingAndAge.test_car_age_needs_full_months) ... ok
+test_metal_percent_boundaries (__main__.TestRoundingAndAge.test_metal_percent_boundaries) ... ok
+test_round_half_up (__main__.TestRoundingAndAge.test_round_half_up) ... ok
+OK
+  PASS  reset returns ok
+== 2. Customer: policy lookup with registration check ==
+  PASS  status change ok
+105 passed, 0 failed
+===== 3. check_practice.py (judges' contract, 7 practice claims) =====
+PRACTICE: 7/7 claims match
+25 passed, 0 failed
+
+
+status: completed
+```
+
+---
+
+## [6132] ASSISTANT · 2026-12-12 17:21:11
+
+**Reasoning**
+
+```text
+The log has the info. The grep output shows PowerShell treating stderr (test_rules writes to stderr by default with unittest) as errors but file captured fine.
+
+Let me verify the log file content summary (last lines) and that it includes all four suites and the final counts.
+
+Also, the check_practice line: earlier said "run-sla answered with 3 action(s)..." before PRACTICE line. Fine.
+
+Now create logs/assistant-live-demo.md documenting the live conversation. I have the transcript from earlier turns. I'll write a concise but complete evidence file with the actual user messages, tool calls, assistant replies, and the resulting claim verification. This is not the OpenCode log (that's separate), but a demo transcript.
+
+I'll include the exact conversation I ran (from the tool output) and the verification query result. That's honest.
+
+Let me write it. I'll paraphrase minimal; use the actual text from earlier output.
+
+Key data:
+Turn 1: user "Hi, I need to file a claim. My policy is MP-1006 and registration is KA-03-LM-4321."; tool get_policy ok; reply "Thanks, Neha! ... What type of claim...?"
+Then several turns. I'll include the full sequence from the 11-answer run (the one that filed), plus the last NCB reply.
+Then verification: claim CL-0117 glass, estimate lines 3500+800, total 4300, payout 3300, status Your confirmation needed, missing none.
+Then reset.
+
+I'll present as a table/sections.
+
+Let me write logs/assistant-live-demo.md.
+
+Also note: the run used a fresh session (live-2), model vultr/glm-5.3.
+
+Let me write.
+```
+
+```markdown
+Now document the live assistant demo as evidence.
+
+```
+
+**Tool call: `write`** (completed)
+
+````text
+input:
+{
+  "path": "C:\\Users\\chand\\Downloads\\ClaimDesk\\logs\\assistant-live-demo.md",
+  "content": "# Level 3 assistant — live demo (evidence)\n\nA real conversation through `POST /api/assistant/chat` with the configured model\n(`vultr/glm-5.3`), session `live-2`, starting from a fresh database. The agent\nverified the policy, asked one question at a time, showed a summary and filed only\nafter an explicit **yes**. Nothing was hard-coded; every fact and the filing came\nfrom the five tools.\n\n## Conversation\n\n**User:** Hi, I need to file a claim. My policy is MP-1006 and registration is KA-03-LM-4321.\n\n- 🔧 `get_policy` → ok (Neha · Maruti Baleno · KA-03-LM-4321)\n- **Assistant:** “Thanks, Neha! Your policy is verified for your Maruti Baleno (KA-03-LM-4321), valid until 30 June 2027. What type of claim would you like to file — accident, theft, flood, or glass damage?”\n\n**User:** Glass damage. A stone hit the windscreen and cracked it.\n\n- 🔧 `get_required_documents` → ok (RC, Photos, Repair estimate)\n- **Assistant:** lists the three documents, then asks for the incident date.\n\n**User:** It happened on 5 December 2026.\n\n- 🔧 `list_garages` → ok (10 network, 1 out-of-network)\n- **Assistant:** shows nearby garages (cashless vs reimbursement) and asks which one.\n\n**User:** I want to use G-01, Silk Board Motors.\n\n- **Assistant:** confirms the cashless garage, then asks: valid driving licence?\n\n**User:** The cause is glass damage.\n\n- **Assistant:** notes the cause, but does **not** skip the licence question — asks again.\n\n**User:** Yes, I had a valid driving licence.\n\n**User:** No, alcohol was not involved.\n\n**User:** No, it is not for commercial use.\n\n**User:** I have the RC and photos of the damage, and the repair estimate from the garage.\n\n**User:** Glass 3500 and labour 800.\n\n- **Assistant:** shows the full summary (policy/car, type, date, cause, garage, declarations,\n  documents, estimate ₹3,500 + ₹800) and asks **“Shall I file this?”**\n\n**User:** Yes, please file it.\n\n- 🔧 `file_claim` → ok · **CL-0117** · status “Your confirmation needed” · payout ₹3,300\n- **Assistant:** “Your claim has been filed — claim ID CL-0117. … the estimated payout is about\n  **₹3,300**, but claiming it would reset your no-claim bonus, worth about **₹4,000** … would you\n  like to proceed, or withdraw and keep your no-claim bonus?”\n\n## Verification of the filed claim (read back from the API)\n\n```\nGET /api/my/claims/CL-0117?policy_no=MP-1006&reg_no=KA-03-LM-4321\n  claim_id         : CL-0117\n  claim_type       : glass\n  status_plain     : Your confirmation needed\n  estimate lines   : [{'item': 'Windscreen glass', 'part_type': 'glass', 'amount_inr': 3500},\n                      {'item': 'Labour', 'part_type': 'labour', 'amount_inr': 800}]\n  estimate_total   : 4300\n  payout_estimate  : 3300\n  missing docs     : []          # RC, photos and estimate were supplied\n```\n\nThe agent quoted ₹3,300 and ₹4,000 only because the API returned those numbers; it\nperformed no arithmetic itself. The database was reset to the seed afterwards.\n\n## What this demonstrates\n\n- Policy verified before anything else.\n- One question at a time; no invented declarations, dates, garage or amounts.\n- A summary and an explicit “yes” before `file_claim`.\n- Money quoted only from tool output.\n- A human decision (NCB continue/withdraw) surfaced, not decided by the agent.\n"
+}
+
+output:
+Created file successfully: logs/assistant-live-demo.md
+
+status: completed
+````
+
+---
+
+## [6144] ASSISTANT · 2026-12-12 17:21:17
+
+**Reasoning**
+
+```text
+Now create TEST-REPORT.md at root summarizing test results + how to run + the assistant test. And SUBMISSION.md checklist.
+
+TEST-REPORT.md:
+- Summary table: suite, checks, result, what it covers.
+- Environment: Python version (get), commit.
+- Commands to reproduce.
+- Pointer to logs/test-results.txt.
+- Note check_practice run-sla behavior.
+- Manual smoke checklist (Level 1 done conditions).
+- Known limitations / not built (none? Actually Level 3 built; app running).
+
+Let me get Python version for accuracy. Run `python --version`. Also get current commit after committing? Not yet. I'll reference "current HEAD" generically or fill after commit. I'll write version now and update commit after. Simpler: say "see logs/test-results.txt for the exact commit".
+
+SUBMISSION.md:
+- Title, repo link.
+- Required deliverables table: item, requirement, where, status.
+  - Product note: PRODUCT_NOTE.md (one page) — done.
+  - README: run ≤3, architecture, API docs, Level 3 option — done.
+  - Decision log: DECISION-LOG.md 8 lines — done.
+  - AI session logs: logs/opencode-session-*.jsonl/.md — done, note refresh.
+  - Public repo: https://github.com/shaan-2005/ClaimDesk — done.
+  - Running app: ports.
+- Judge quick start (3 commands): cd app; python start.py; then check_practice. Plus assistant key env (optional).
+- Demo creds table.
+- Test evidence.
+- Compliance checklist against Level 1 done conditions.
+- "What to do before submitting": set key if needed, run tests, refresh logs, confirm repo public/incognito, keep app running.
+- Note about product note freeze (11:30) — since already past, just present.
+- Include the commit link format? Maybe a placeholder for final commit SHA. I'll include the repo URL and say "pin the submission to the final commit on main".
+
+Let me write TEST-REPORT.md and SUBMISSION.md.
+
+Let me get Python version.
+```
+
+```markdown
+Now the test report and submission checklist. Let me capture the Python version first.
+
+
+
+```
+
+**Tool call: `shell`** (completed)
+
+```text
+input:
+{
+  "command": "python --version 2>&1; \"---\"; (Get-Content logs\\test-results.txt | Select-String -Pattern 'passed,|PRACTICE|^OK$|Ran ').Line",
+  "workdir": "C:\\Users\\chand\\Downloads\\ClaimDesk"
+}
+
+output:
+Python 3.13.2
+---
+ok
+Ran 26 tests in 0.004s
+OK
+105 passed, 0 failed
+===== 3. check_practice.py (judges' contract, 7 practice claims) =====
+PRACTICE: 7/7 claims match
+25 passed, 0 failed
+
+
+status: completed
+```
+
+---
+
+## [6156] ASSISTANT · 2026-12-12 17:21:22
+
+**Tool call: `write`** (completed)
+
+````text
+input:
+{
+  "path": "C:\\Users\\chand\\Downloads\\ClaimDesk\\TEST-REPORT.md",
+  "content": "# Test report\n\nAll results below are reproducible. The raw captured output is in\n[`logs/test-results.txt`](logs/test-results.txt).\n\n## Summary\n\n| Suite | Checks | Result | What it covers |\n|---|---|---|---|\n| `app/test_rules.py` | 26 | **OK (26/26)** | Engine limit cases: strict “more than”, inclusive “within”/“at least”, full-month car age, depreciation boundaries, half-up rounding, zero-dep 2-claim limit, theft, IDV cap, first-match-wins |\n| `app/test_e2e.py` | 105 | **105 passed, 0 failed** | Full file → ops → customer loop, missing-documents loop, estimate-line validation (no silently dropped amounts, ₹0 totals shown), persistence + reset, NCB continue/withdraw, rejection confirmation, outbox, SLA idempotency, `status_updated_at` semantics |\n| `2-student-kit/check_practice.py` | 7 claims | **7/7 claims match** | The judges' contract endpoint on the 7 practice claims after a reset |\n| `app/test_assistant.py` | 25 | **25 passed, 0 failed** | Level 3 tools, confirmation guard, customer-safe payload, rejection-wording guard, argument parsing (no LLM key needed) |\n\nEnvironment: **Python 3.13.2**, Windows. The commit and timestamp are recorded at the\ntop of `logs/test-results.txt`.\n\n## Reproduce\n\nStart the app first (`cd app` then `python start.py`), then from `app/`:\n\n```powershell\npython test_rules.py\npython test_e2e.py\npython ..\\2-student-kit\\check_practice.py http://127.0.0.1:8000\npython test_assistant.py\n```\n\n`test_e2e.py` and `test_assistant.py` reset the database to seed at the start and end.\nThe Level 2 and Level 1 checks do not need the LLM key; only the live assistant chat does.\n\n## What the checks prove\n\n- **Money is exact.** Payouts use `Fraction`/`Decimal(ROUND_HALF_UP)`; “more than” is\n  strict and “within” / “at least” are inclusive.\n- **Order is literal.** Triage is first-match R1→R8, with the rule id and reason returned.\n- **The customer never sees internals.** Internal notes and an unconfirmed rejection are\n  not in customer payloads; a rejection only reaches the customer after ops confirms.\n- **SLA is idempotent.** Running the same `now` twice returns no duplicate actions.\n- **Data survives restarts, reset restores the seed.**\n- **The Level 3 agent is grounded.** It files only through the API, only after\n  `customer_confirmed=true`, and never computes money or shows an unconfirmed rejection.\n\n## Manual smoke test (Level 1 “done when”)\n\n- [x] Customer app `:3000`, ops app `:3001`, backend `:8000` each running.\n- [x] A claim filed in the customer app appears in the ops queue.\n- [x] An ops status change appears on the customer tracking timeline.\n- [x] Data survives a restart; reset returns to 13 seed claims / 8 open.\n- [x] README run steps are two commands.\n\nSee [`logs/assistant-live-demo.md`](logs/assistant-live-demo.md) for a real Level 3\nconversation that filed `CL-0117` and read it back from the API.\n"
+}
+
+output:
+Created file successfully: TEST-REPORT.md
+
+status: completed
+````
+
+---
+
+## [6164] ASSISTANT · 2026-12-12 17:21:26
+
+**Reasoning**
+
+```text
+Now SUBMISSION.md. Include repository URL, deliverables mapping, judge quickstart, demo creds, and a pre-submit checklist. Also mention the Level 3 key requirement for the assistant.
+
+Let me write it.
+```
+
+**Tool call: `write`** (completed)
+
+````text
+input:
+{
+  "path": "C:\\Users\\chand\\Downloads\\ClaimDesk\\SUBMISSION.md",
+  "content": "# ClaimDesk — submission\n\n**Public GitHub repo:** https://github.com/shaan-2005/ClaimDesk (branch `main`)\n\nClaimDesk is two apps and one backend on one SQLite database: a customer app for\nfiling and tracking a claim, an ops desk for working the queue, and the Level 2\ntriage/payout/notification/SLA automation. Level 3 adds a tool-calling filing\nassistant in the customer app.\n\n## Deliverables checklist\n\n| Required | Where | Status |\n|---|---|---|\n| Product note, one page (from the template) | [`PRODUCT_NOTE.md`](PRODUCT_NOTE.md) | ✅ |\n| README: run in ≤3 commands, architecture diagram, API docs (method/path/body/response/example for every endpoint), Level 3 option | [`README.md`](README.md) | ✅ |\n| Decision log, 5–8 timed lines | [`DECISION-LOG.md`](DECISION-LOG.md) — 8 lines, one is a change of course | ✅ |\n| AI session logs, complete and unedited | [`logs/`](logs/) — `opencode-session-*.jsonl` (canonical) + `.md` (readable), exported by `tools/export_opencode_session.py` | ✅ |\n| Test evidence | [`TEST-REPORT.md`](TEST-REPORT.md), [`logs/test-results.txt`](logs/test-results.txt) | ✅ |\n| Live assistant evidence | [`logs/assistant-live-demo.md`](logs/assistant-live-demo.md) | ✅ |\n| Public repo, code visible without login | https://github.com/shaan-2005/ClaimDesk | ✅ |\n| Apps left running for judging | ports 3000 / 3001 / 8000 | ✅ |\n\n## Run it (2 commands)\n\n```powershell\ncd app\npython start.py\n```\n\nThen:\n\n- Customer app — http://localhost:3000\n- Ops app — http://localhost:3001\n- Backend API — http://localhost:8000\n\nScore the automation (optional third command, from the repo root):\n\n```powershell\npython 2-student-kit/check_practice.py http://localhost:8000\n```\n\n### Level 3 key\n\nThe assistant reads its key from the environment (never from the repo):\n\n```powershell\n$env:CLAIMDESK_LLM_API_KEY = \"<key>\"     # or OPENAI_API_KEY / LLM_API_KEY\n```\n\nWithout it, the chat shows “not set up yet”; Levels 1 and 2 are unaffected.\n\n## Demo credentials\n\n| Policy | Registration | Holder / car |\n|---|---|---|\n| MP-1001 | KA-01-AB-1234 | Arjun — Hyundai i20 (zero-dep) |\n| MP-1006 | KA-03-LM-4321 | Neha — Maruti Baleno |\n| MP-1011 | GJ-01-WX-7788 | Manoj — Maruti Dzire |\n| MP-1012 | KL-07-YZ-9900 | Divya — Honda Amaze |\n\n## Level status\n\n- **Level 1 — ship the app:** ✅ both apps on their own ports, shared backend + SQLite,\n  data survives restart, reset restores the seed, run in 2 commands.\n- **Level 2 — automate:** ✅ B1 documents, payout (M-4/M-5/M-3/M-2, exact half-up),\n  B2 flags, R1–R8 first-match-wins with rule id + reason, B4 outbox (rejections not\n  auto-sent), B5 SLA (idempotent per `now`), Part C API. `check_practice.py` → **7/7**.\n- **Level 3 — agent (3A):** ✅ tool-calling filing assistant over the public API, policy\n  verified first, one question at a time, summary + explicit yes, no guessed fields, no\n  money maths, unconfirmed rejections hidden, tool-step cap, visible tool log.\n\n## Before you submit (final pass)\n\n- [ ] Run all four suites and refresh `logs/test-results.txt`:\n      `test_rules.py`, `test_e2e.py`, `check_practice.py`, `test_assistant.py`.\n- [ ] Refresh the AI session log **right before the deadline**:\n      `python tools/export_opencode_session.py` (the current session is ongoing, so the\n      export is a snapshot; re-run it at the end).\n- [ ] Reset the demo data: `POST /api/admin/reset` (or the ops **Reset seed data** button).\n- [ ] Open the repo URL in a private/incognito window and confirm the code is visible.\n- [ ] Confirm the three ports are running.\n- [ ] Submit the link to the final `main` commit (do **not** squash/rebase/force-push).\n\n> The product note was frozen after the 11:30 cutoff; later thinking went into the\n> decision log instead.\n"
+}
+
+output:
+Created file successfully: SUBMISSION.md
+
+status: completed
+````
+
+---
+
+## [6174] ASSISTANT · 2026-12-12 17:21:32
+
+**Reasoning**
+
+````text
+Now check that the product note is one page and matches the template. It's already good. But the file is now PRODUCT_NOTE.md (renamed). Good.
+
+Need to verify README's top docs line updated correctly and the Product note link. Let me read first 12 lines.
+
+Also, I should double check the README Level 2 mentions check_practice as `python3` while Windows uses `python`. It's fine (docs mention both). The submission says python3 check_practice; README run uses python. Acceptable.
+
+Now, the big question: should I commit the ~10.5MB logs? Yes per requirement. But pushing 6.3MB JSONL + 4.17MB MD may take a while but fine.
+
+Before committing:
+1. Run the exporter a final time near end.
+2. Ensure DB reset.
+3. Update logs/test-results.txt commit line after committing? It records the commit at generation time (6d00325, before new commit). That's okay—it's evidence generated at that commit, though the docs changed after. Actually the tests ran on code at 6d00325 (plus uncommitted doc changes don't affect code). Fine. But better to regenerate after committing? Tests depend on code, not docs; commit hash mismatch is minor. I could update the header to say "Code commit tested: 6d00325 (tests run before docs-only changes)". Eh.
+
+Let me now:
+- Verify README head.
+- Check git status.
+- Commit docs + tools + logs.
+- Push.
+- Then regenerate session export (to include this work) and commit/push again. But that creates a second commit with only logs. That's fine and satisfies "refresh at end". However, the second export will be even larger and include the first export (meta). Not an issue.
+
+Actually, to avoid an endless chase, I'll:
+- Commit everything including the current logs.
+- Push.
+- Then regenerate logs (now including the export/commit steps) and make a final "refresh logs" commit.
+- Push.
+
+The user asked to "prepare all documents ... github, logs, everything". So final state should be pushed.
+
+Let me first verify README top and product note link.
+
+Also need to confirm there are no references to PRODUCT-NOTE elsewhere (only README was updated). Good.
+
+Let me read README 1-12 and check that the spliced content didn't lose the "Also in the repo" line etc. It's fine.
+
+Let me also verify markdown fences aren't broken by counting triple backticks (even). Quick check: count "```" occurrences should be even. Let me run a quick Python check for odd fences in README and logs/assistant-live-demo, TEST-REPORT, SUBMISSION. Actually the exported MD uses variable-length fences (4+ backticks) which could confuse a simple count; skip.
+
+Let me verify README head + git status.
+````
+
+```markdown
+Let me verify the README header/links and check what's staged before committing.
+
+
+
+
+
+```
+
+**Tool call: `read`** (completed)
+
+```text
+input:
+{
+  "path": "C:\\Users\\chand\\Downloads\\ClaimDesk\\README.md",
+  "offset": 1,
+  "limit": 13
+}
+
+output:
+Read file C:\Users\chand\Downloads\ClaimDesk\README.md, lines 1-13
+1: # ClaimDesk
+2: 
+3: Car insurance claims for both sides of the counter: a customer app for filing and tracking a claim in plain words, an ops desk for working the queue, and one shared backend with the triage, payout and SLA automation from the ops playbook.
+4: 
+5: Project docs: [Product note](PRODUCT_NOTE.md) · [Decision log](DECISION-LOG.md) · [Test report](TEST-REPORT.md) · [Submission checklist](SUBMISSION.md) · [AI session logs](logs/README.md).
+6: 
+7: - **Customer app** → http://localhost:3000
+8: - **Ops app** → http://localhost:3001
+9: - **Backend API** → http://localhost:8000 (also serves the judges' `check_practice.py`)
+10: 
+11: Python 3.10+ standard library only — nothing to `pip install`.
+12: 
+13: ## Run it (3 commands or fewer)
+[Output truncated. Continue reading with offset: 14]
+
+status: completed
+```
+
+**Tool call: `shell`** (completed)
+
+```text
+input:
+{
+  "command": "git status --short; \"--- untracked sizes ---\"; Get-ChildItem -Recurse logs,tools -File | Select-Object FullName,@{n='MB';e={[math]::Round($_.Length/1MB,2)}} | Format-Table -AutoSize",
+  "workdir": "C:\\Users\\chand\\Downloads\\ClaimDesk"
+}
+
+output:
+ M DECISION-LOG.md
+R  PRODUCT-NOTE.md -> PRODUCT_NOTE.md
+ M README.md
+?? SUBMISSION.md
+?? TEST-REPORT.md
+?? logs/
+?? tools/
+--- untracked sizes ---
+
+FullName                                                                                        MB
+--------                                                                                        --
+C:\Users\chand\Downloads\ClaimDesk\logs\assistant-live-demo.md                                   0
+C:\Users\chand\Downloads\ClaimDesk\logs\opencode-session-ses_d96f50656ffeLx2bNYIX214NH3.jsonl 6.33
+C:\Users\chand\Downloads\ClaimDesk\logs\opencode-session-ses_d96f50656ffeLx2bNYIX214NH3.md    4.17
+C:\Users\chand\Downloads\ClaimDesk\logs\README.md                                                0
+C:\Users\chand\Downloads\ClaimDesk\logs\test-results.txt                                      0.01
+C:\Users\chand\Downloads\ClaimDesk\tools\export_opencode_session.py                           0.01
+
+
+
+
+status: completed
+```
+
+---
+
+## [6190] ASSISTANT · 2026-12-12 17:21:37
+
+**Reasoning**
+
+````text
+Everything looks good. Now let me do a final consistency check on PRODUCT_NOTE.md: it's renamed, and it references "ClaimDesk (one page)" with Name Shaan. Fine.
+
+One concern: the problem statement says the product note must be named PRODUCT_NOTE.md and submitted by 11:30; we've renamed. Good.
+
+Also the problem says "Decision log 5–8 lines". We have 8 bullets plus intro. Good.
+
+Now about the "AI session logs" — the exporter includes the *entire current session*, which contains the conversation including the checkpoint summary and all tool outputs. It also contains my reasoning, which is fine. But it may contain the user's API key? Let me scan the generated logs for the key pattern. I don't know the key, but I can scan for "CLAIMDESK_LLM_API_KEY =" followed by a value or "Bearer " followed by a long token. Let me grep for "Bearer " and "CLAIMDESK_LLM_API_KEY" in logs.
+
+Actually, the key was set in the environment and used by assistant.py; the key value would only appear if the server logged it. It doesn't. The OpenCode session contains the command text but not the value. Let me grep for "sk-" or "Bearer " in the logs to be safe. The LLM gateway key might be a UUID without prefix. Hard to detect. But I can check for the actual user env value length 42 and see if that exact string appears — I can read the key from the registry and search the logs without printing it. Let me write a small script: read key from User env; search logs for the literal; print count only. This ensures we don't leak the secret.
+
+Let me do that. This is important.
+
+Script:
+```
+import os,glob
+key=... from registry? Python can't read User registry easily without winreg. Use winreg.
+```
+Use winreg to read HKCU\Environment\CLAIMDESK_LLM_API_KEY. Then search files. Print boolean and file names (not the key).
+
+Let me write and run. If found, I must redact/replace. Since "unedited" but secret protection overrides. I'd redact with [REDACTED].
+
+Let me do it.
+````
+
+```markdown
+Before committing, let me make sure the API key isn't anywhere in the logs (checking without printing it).
+
+
+
+```
+
+**Tool call: `write`** (completed)
+
+```text
+input:
+{
+  "path": "C:\\Users\\chand\\AppData\\Local\\Temp\\opencode\\secret_scan.py",
+  "content": "import glob\nimport os\nimport winreg\n\nkey = None\ntry:\n    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r\"Environment\") as k:\n        key, _ = winreg.QueryValueEx(k, \"CLAIMDESK_LLM_API_KEY\")\nexcept OSError:\n    pass\n\nprint(\"key present in registry:\", bool(key), \"length:\", len(key) if key else 0)\n\nfiles = glob.glob(r\"C:\\Users\\chand\\Downloads\\ClaimDesk\\logs\\*\") + \\\n        glob.glob(r\"C:\\Users\\chand\\Downloads\\ClaimDesk\\**\\*.md\", recursive=True)\nhits = []\nfor f in set(files):\n    if not os.path.isfile(f):\n        continue\n    try:\n        data = open(f, \"rb\").read()\n    except OSError:\n        continue\n    if key and key.encode() in data:\n        hits.append(f)\n    for pat in (b\"Bearer ey\", b\"Bearer sk-\"):\n        if pat in data:\n            hits.append(f + \" (\" + pat.decode() + \")\")\n\nprint(\"files containing the key or a bearer token:\", hits or \"NONE\")\n"
+}
+
+output:
+Created file successfully: C:/Users/chand/AppData/Local/Temp/opencode/secret_scan.py
+
+status: completed
+```
+
+---
+
+## [6202] ASSISTANT · 2026-12-12 17:21:42
+
+**Tool call: `shell`** (completed)
+
+```text
+input:
+{
+  "command": "$env:PYTHONIOENCODING='utf-8'; python \"C:\\Users\\chand\\AppData\\Local\\Temp\\opencode\\secret_scan.py\"",
+  "workdir": "C:\\Users\\chand\\Downloads\\ClaimDesk",
+  "timeout": 60000
+}
+
+output:
+key present in registry: True length: 42
+files containing the key or a bearer token: NONE
+
+
+status: completed
+```
+
+---
+
+## [6210] ASSISTANT · 2026-12-12 17:21:46
+
+**Reasoning**
+
+```text
+No key leakage. Good.
+
+Now commit everything and push. The logs are 10.5MB. Let me commit.
+
+Commit message: "docs: submission package — product note rename, 8-line decision log, full API docs + agent architecture, test report, submission checklist, AI session logs".
+
+Then push. Push may take time due to 10MB. Set timeout 180s.
+
+After push, regenerate the session log (to include this final work) and commit again ("logs: refresh OpenCode session export"). Push.
+
+But note: the exporter output will now include the export/commit actions and the user's "prepare all documents" message. That's more complete. Let me commit first, then regenerate, then commit the refreshed logs. The second export will be larger and include the first push. Fine.
+
+Actually, there's a subtlety: if I commit logs now, then regenerate, the second commit will include a log that references the first commit. Good.
+
+Let me commit + push.
+```
+
+```markdown
+No key leakage. Now commit and push the submission package.
+
+
+
+
+
+```
+
+**Tool call: `shell`** (completed)
+
+```text
+input:
+{
+  "command": "git add -A; git commit -m \"docs: submission package - product note rename, 8-line decision log, full API docs + agent architecture, test report, submission checklist, AI session logs\" 2>&1 | Select-Object -Last 3; git push origin main 2>&1 | Select-Object -Last 3; git status -sb; git log --oneline -1",
+  "workdir": "C:\\Users\\chand\\Downloads\\ClaimDesk",
+  "timeout": 240000
+}
+
+output:
+warning: in the working copy of 'DECISION-LOG.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'README.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'SUBMISSION.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'TEST-REPORT.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'logs/README.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'logs/assistant-live-demo.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'logs/opencode-session-ses_d96f50656ffeLx2bNYIX214NH3.jsonl', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'tools/export_opencode_session.py', LF will be replaced by CRLF the next time Git touches it
+ create mode 100644 logs/opencode-session-ses_d96f50656ffeLx2bNYIX214NH3.md
+ create mode 100644 logs/test-results.txt
+ create mode 100644 tools/export_opencode_session.py
+git : To https://github.com/shaan-2005/ClaimDesk.git
+At line:1 char:215
++ ... logs" 2>&1 | Select-Object -Last 3; git push origin main 2>&1 | Selec ...
++                                         ~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (To https://gith...5/ClaimDesk.git:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+   6d00325..2349198  main -> main
+## main...origin/main
+2349198 docs: submission package - product note rename, 8-line decision log, full API docs + agent architecture, test report, submission checklist, AI session logs
+
+
+status: completed
+```
+
+---
+
+## [6222] ASSISTANT · 2026-12-12 17:21:56
+
+**Reasoning**
+
+```text
+Pushed 2349198. Now regenerate the session export to capture all the documentation work, then commit the refreshed logs. This is the "final" export step. But if I regenerate and the commit after, the log won't include that commit; acceptable. Let me regenerate now (it will include up to this point) and commit "logs: refresh session export". Then push.
+
+However, each regeneration changes the file; then committing creates a new commit not in the log. Infinite. One refresh is enough.
+
+Let me regenerate + commit + push. Also reset DB. Then final verification: list repo files, confirm README on GitHub via API? I can fetch the raw README from GitHub to confirm public and updated. Use webfetch? Or curl. Let me verify the GitHub repo is public by fetching raw README URL without auth. That's a good final check.
+
+Raw URL: https://raw.githubusercontent.com/shaan-2005/ClaimDesk/main/README.md — fetch first lines.
+
+Let me do: regenerate logs, reset DB, commit/push, then fetch raw README to confirm public.
+
+Regeneration will make the logs even bigger (~7MB). Fine.
+
+Let me run.
+```
+
+```markdown
+Now refresh the session export to include this work, commit it, and verify the public repo.
+
+```
+
+**Tool call: `shell`** (running)
+
+```text
+input:
+{
+  "command": "$env:PYTHONIOENCODING='utf-8'; python tools\\export_opencode_session.py 2>&1 | Select-Object -Last 4; python -c \"import urllib.request; urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/api/admin/reset',data=b'{}',headers={'Content-Type':'application/json'})).read()\"; git add -A; git commit -m \"logs: refresh the OpenCode session export (complete, unedited)\" 2>&1 | Select-Object -Last 2; git push origin main 2>&1 | Select-Object -Last 2; git log --oneline -1",
+  "workdir": "C:\\Users\\chand\\Downloads\\ClaimDesk",
+  "timeout": 240000
 }
 
 status: running
